@@ -83,7 +83,7 @@ Breaking changes will go to `/v2`; `/v1` keeps working.
 | `MAX_PAGES` | `20` | Most pages per PDF. |
 | `DEFAULT_LANGUAGES` | `eng` | Languages used when a request names none. |
 | `CORS_ORIGINS` | *(empty: no browser access)* | Comma-separated origins allowed to call the API from a browser. Server-to-server use needs nothing. |
-| `MAX_CONCURRENT` | `2` | Documents read at once; more answers 429 `busy`. Roughly 300–500 MB of memory per slot for a large scan. |
+| `MAX_CONCURRENT` | `2` | Documents read at once; more answers 429 `busy`. Each slot holds one page at a time and needs up to about 600 MB in the worst case (a 50-megapixel image). |
 | `PORT` | `8080` | Port to listen on. |
 
 Use long random keys (for example `openssl rand -hex 32`), one per calling system, so a key can be replaced without affecting others.
@@ -112,7 +112,7 @@ The same image runs anywhere Docker does. It listens on `$PORT`, runs as a non-r
 - **Vercel** (container functions): import the repository as a new project; Vercel builds the root `Dockerfile`. Set `API_KEYS` as a sensitive environment variable. Requests are limited to 4.5 MB there.
 - **Render, Fly.io, Cloud Run and similar:** create a Docker web service from this repository and set `API_KEYS`.
 
-Give it about 2 GB of memory for multi-page scans at the default `MAX_CONCURRENT=2`.
+Give it about 2 GB of memory at the default `MAX_CONCURRENT=2` (measured worst case: 1.2 GB with two 50-megapixel images at once).
 
 ## Development
 

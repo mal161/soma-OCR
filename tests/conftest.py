@@ -82,3 +82,57 @@ def blank_png(size: tuple[int, int] = (1200, 400), mode: str = "RGB") -> bytes:
     buf = io.BytesIO()
     Image.new(mode, size, "white" if mode == "RGB" else 1).save(buf, "PNG")
     return buf.getvalue()
+
+
+def transparent_png(text: str) -> bytes:
+    """Black text on a fully transparent background (transparent pixels stored as 0,0,0,0, as most tools do)."""
+    img = Image.new("RGBA", (1600, 300), (0, 0, 0, 0))
+    ImageDraw.Draw(img).text((40, 120), text, fill=(0, 0, 0, 255), font=_font())
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+# --- Hand-built PDFs for the memory limits (tiny files that would expand to huge bitmaps). ---
+
+import zlib  # noqa: E402
+
+
+def build_pdf(objs: list[bytes]) -> bytes:
+    """objs are the bodies of objects 1..n; object 1 must be the catalog."""
+    out = io.BytesIO()
+    out.write(b"%PDF-1.7\n")
+    offsets = []
+    for i, body in enumerate(objs, start=1):
+        offsets.append(out.tell())
+        out.write(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+    xref = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1))
+    for o in offsets:
+        out.write(b"%010d 00000 n \n" % o)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref))
+    return out.getvalue()
+
+
+def blank_pages_pdf(n: int, width_pt: float, height_pt: float) -> bytes:
+    kids = b" ".join(b"%d 0 R" % (3 + i) for i in range(n))
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [%s] /Count %d >>" % (kids, n)]
+    for _ in range(n):
+        objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %s %s] >>" % (str(width_pt).encode(), str(height_pt).encode()))
+    return build_pdf(objs)
+
+
+def embedded_image_pdf(px_w: int, px_h: int) -> bytes:
+    """One letter-size page showing one white greyscale image of px_w x px_h pixels (Flate-compressed, so the file stays small)."""
+    co = zlib.compressobj(9)
+    row = b"\xff" * px_w
+    data = b"".join(co.compress(row) for _ in range(px_h)) + co.flush()
+    content = b"q 612 0 0 792 0 0 cm /Im0 Do Q"
+    return build_pdf([
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+        b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"
+        % (px_w, px_h, len(data)) + data + b"\nendstream",
+    ])

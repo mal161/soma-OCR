@@ -1,24 +1,40 @@
-"""Reading text from images and PDFs with Tesseract. Everything happens in memory; nothing is kept."""
+"""Reading text from images and PDFs with Tesseract. Everything happens in memory; nothing is kept.
+
+Memory rule: a worker holds at most one page at a time, and that page has at most OCR_PIXELS pixels.
+"""
 
 from __future__ import annotations
 
 import io
+import logging
 import math
+import os
 import time
 import warnings
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 import pytesseract
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.errors import ApiError
 
-# Largest image we decode, in pixels (~50 megapixels: a full-page scan at 600 dpi fits; a "decompression bomb" does not).
+# Tesseract's OpenMP threads fight over a small CPU quota (about 3x slower on 1 vCPU); one thread per worker.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
+log = logging.getLogger("soma_ocr")
+
+# Largest image accepted, in pixels (~50 MP: a full page at 600 dpi fits; a "decompression bomb" does not).
 MAX_PIXELS = 50_000_000
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+# Largest page handed to Tesseract: bigger pages are scaled down to this (about A3 at 600 dpi).
+OCR_PIXELS = 25_000_000
+# Tesseract refuses images with a side above 32767 px.
+MAX_SIDE = 32_000
 PDF_DPI = 300
-MIN_SHORT_SIDE = 1000  # smaller images are upscaled ×2: Tesseract reads small text poorly
+MIN_SHORT_SIDE = 1000  # smaller images are upscaled x2: Tesseract reads small text poorly
 
 
 @dataclass
@@ -51,10 +67,29 @@ def _unreadable() -> ApiError:
     return ApiError(422, "unreadable", "The file could not be opened; it may be corrupt.")
 
 
-def _prepare(img: Image.Image) -> Image.Image:
-    img = ImageOps.exif_transpose(img).convert("L")
-    if min(img.size) < MIN_SHORT_SIDE:
-        img = img.resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS)
+def _fit_scale(width: float, height: float, wanted: float) -> float:
+    """The scale closest to `wanted` that keeps the result within OCR_PIXELS and MAX_SIDE."""
+    area = max(width * height, 1.0)
+    return min(wanted, math.sqrt(OCR_PIXELS / area), MAX_SIDE / max(width, height, 1.0))
+
+
+def prepare_image(img: Image.Image) -> Image.Image:
+    """Upright, greyscale, transparent areas on white, and sized for Tesseract within the page budget."""
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA", "PA") or "transparency" in img.info:
+        # Composite onto white in greyscale (one byte per pixel) rather than full colour, to keep memory low.
+        if img.mode not in ("RGBA", "LA"):
+            img = img.convert("RGBA")
+        alpha = img.getchannel("A")
+        img = Image.composite(img.convert("L"), Image.new("L", img.size, 255), alpha)
+        del alpha
+    else:
+        img = img.convert("L")
+    wanted = 2.0 if min(img.size) < MIN_SHORT_SIDE else 1.0
+    scale = _fit_scale(img.width, img.height, wanted)
+    if scale != 1.0:
+        size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
+        img = img.resize(size, Image.Resampling.LANCZOS)
     return img
 
 
@@ -73,7 +108,16 @@ def _open_image(data: bytes) -> Image.Image:
     return img
 
 
-def _render_pdf(data: bytes, max_pages: int) -> list[Image.Image]:
+def _check_embedded_images(page: pdfium.PdfPage) -> None:
+    """pdfium decodes embedded images at full size whatever the render scale, so refuse huge ones up front."""
+    for obj in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,)):
+        width, height = obj.get_px_size()
+        if width * height > MAX_PIXELS:
+            raise _too_large()
+
+
+def render_pages(data: bytes, max_pages: int) -> Iterator[Image.Image]:
+    """Yields each PDF page as a greyscale image, one at a time, at 300 dpi or less to fit the page budget."""
     try:
         pdf = pdfium.PdfDocument(data)
     except pdfium.PdfiumError as e:
@@ -81,25 +125,33 @@ def _render_pdf(data: bytes, max_pages: int) -> list[Image.Image]:
     try:
         if len(pdf) > max_pages:
             raise ApiError(413, "too_many_pages", f"Documents may have at most {max_pages} pages.")
-        images = []
-        for page in pdf:
-            width, height = page.get_size()  # points (1/72 inch)
-            # 300 dpi, or less for oversized pages so a page never renders above MAX_PIXELS.
-            scale = min(PDF_DPI / 72, math.sqrt(MAX_PIXELS / max(width * height, 1)))
-            images.append(page.render(scale=scale, grayscale=True).to_pil())
-            page.close()
-        return images
+        for index in range(len(pdf)):
+            page = pdf[index]
+            try:
+                _check_embedded_images(page)
+                width, height = page.get_size()  # points (1/72 inch)
+                bitmap = page.render(scale=_fit_scale(width, height, PDF_DPI / 72), grayscale=True)
+                image = bitmap.to_pil().copy()  # detach from pdfium's buffer so the bitmap can be freed now
+                bitmap.close()
+            finally:
+                page.close()
+            yield image
     except pdfium.PdfiumError as e:
         raise _unreadable() from e
     finally:
         pdf.close()
 
 
+def _single_image(data: bytes) -> Iterator[Image.Image]:
+    yield _open_image(data)  # a generator, so the caller holds the only reference and can drop it
+
+
 def _read_page(img: Image.Image, number: int, languages: str) -> tuple[PageResult, int]:
-    """One Tesseract pass per page; text is rebuilt from its word boxes (lines, blank line between paragraphs)."""
+    """One Tesseract pass over a prepared page; text is rebuilt from its word boxes (lines, blank line between paragraphs)."""
     try:
-        d = pytesseract.image_to_data(_prepare(img), lang=languages, output_type=pytesseract.Output.DICT)
+        d = pytesseract.image_to_data(img, lang=languages, output_type=pytesseract.Output.DICT)
     except pytesseract.TesseractError as e:
+        log.warning("tesseract failed: %s", type(e).__name__)
         raise ApiError(500, "engine_error", "The OCR engine failed on this document.") from e
     paragraphs: dict[tuple[int, int], dict[int, list[str]]] = {}
     confidences: list[float] = []
@@ -117,12 +169,15 @@ def _read_page(img: Image.Image, number: int, languages: str) -> tuple[PageResul
 
 def read_document(data: bytes, kind: str, languages: str, max_pages: int) -> OcrResult:
     started = time.perf_counter()
-    images = _render_pdf(data, max_pages) if kind == "pdf" else [_open_image(data)]
+    images = render_pages(data, max_pages) if kind == "pdf" else _single_image(data)
     pages: list[PageResult] = []
     weighted = 0.0
     words = 0
-    for n, img in enumerate(images, start=1):
+    for n, raw in enumerate(images, start=1):
+        img = prepare_image(raw)
+        del raw  # the original is released before Tesseract runs: one page in memory at a time
         page, count = _read_page(img, n, languages)
+        del img
         pages.append(page)
         weighted += page.confidence * count
         words += count
