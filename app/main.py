@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import time
+import uuid
 
 import pytesseract
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import require_client
 from app.config import Settings
+from app.errors import ApiError, install_error_handlers
+from app.inputs import detect_kind, parse_languages, read_capped
 
 VERSION = "0.1.0"
+log = logging.getLogger("soma_ocr")
 
 
 def installed_languages() -> list[str]:
@@ -27,6 +35,39 @@ def create_app(settings: Settings) -> FastAPI:
         description="Read printed text from scanned PDFs and JPEG/PNG images. *Soma* is Swahili for “read”.",
     )
     app.state.settings = settings
+    install_error_handlers(app)
+    if not settings.api_keys:
+        log.warning("API_KEYS is empty: every /v1 request will be refused.")
+
+    @app.middleware("http")
+    async def request_id_and_log(request: Request, call_next):
+        # One metadata line per request: never document text, file names or keys.
+        rid = uuid.uuid4().hex
+        request.state.request_id = rid
+        started = time.perf_counter()
+        response = await call_next(request)
+        response.headers["X-Request-Id"] = rid
+        log.info(
+            "request id=%s method=%s path=%s client=%s bytes=%s pages=%s status=%s duration_ms=%d",
+            rid,
+            request.method,
+            request.url.path,
+            getattr(request.state, "client", "-"),
+            getattr(request.state, "bytes", "-"),
+            getattr(request.state, "pages", "-"),
+            response.status_code,
+            (time.perf_counter() - started) * 1000,
+        )
+        return response
+
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["X-Request-Id"],
+        )
 
     @app.get("/health", tags=["service"])
     def health() -> dict:
@@ -34,14 +75,30 @@ def create_app(settings: Settings) -> FastAPI:
         return {"ok": True, "engine": engine_name(), "languages": installed_languages()}
 
     @app.get("/v1/languages", tags=["v1"])
-    def languages() -> dict:
+    def languages(_: str = Depends(require_client)) -> dict:
+        """Installed OCR languages (Tesseract codes)."""
         return {"languages": installed_languages()}
 
     @app.post("/v1/ocr", tags=["v1"])
-    def ocr() -> dict:
-        raise NotImplementedError
+    async def ocr(
+        request: Request,
+        _: str = Depends(require_client),
+        file: UploadFile | None = File(None, description="A PDF, JPEG or PNG."),
+        languages: str | None = Form(None, description="Tesseract codes joined by '+', e.g. eng+swa."),
+    ) -> dict:
+        """Read the text of a scanned PDF or an image."""
+        if file is None:
+            raise ApiError(400, "bad_request", "Send the document in a multipart field named 'file'.")
+        data = await read_capped(file, settings.max_file_bytes)
+        request.state.bytes = len(data)
+        kind = detect_kind(data)
+        if kind is None:
+            raise ApiError(415, "unsupported_type", "Only PDF, JPEG and PNG files can be read.")
+        parse_languages(languages, set(installed_languages()), settings.default_languages)
+        raise ApiError(501, "not_implemented", "Reading is not implemented yet.")
 
     return app
 
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 app = create_app(Settings.from_env(os.environ))

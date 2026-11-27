@@ -1,0 +1,74 @@
+import pytest
+
+from app.errors import ApiError
+from app.inputs import detect_kind, parse_languages
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+@pytest.mark.parametrize(
+    ("data", "kind"),
+    [
+        (b"%PDF-1.7\n...", "pdf"),
+        (PNG_MAGIC + b"rest", "png"),
+        (b"\xff\xd8\xff\xe0rest", "jpeg"),
+        (b"PK\x03\x04zipfile", None),
+        (b"hello", None),
+        (b"", None),
+    ],
+)
+def test_detect_kind_uses_magic_bytes(data, kind):
+    assert detect_kind(data) == kind
+
+
+def test_parse_languages_accepts_installed_languages():
+    assert parse_languages("eng+swa", {"eng", "swa"}, "eng") == "eng+swa"
+
+
+def test_parse_languages_falls_back_to_the_default():
+    assert parse_languages(None, {"eng", "swa"}, "eng") == "eng"
+    assert parse_languages("  ", {"eng", "swa"}, "eng") == "eng"
+
+
+@pytest.mark.parametrize("value", ["eng+../../x", "fra", "eng+fra", "eng;rm", "ENG"])
+def test_parse_languages_refuses_unsafe_or_missing_languages(value):
+    with pytest.raises(ApiError) as e:
+        parse_languages(value, {"eng", "swa"}, "eng")
+    assert e.value.status == 400
+    assert e.value.code == "unsupported_language"
+
+
+def test_ocr_refuses_a_text_file_named_png(client, auth):
+    r = client.post("/v1/ocr", headers=auth, files={"file": ("x.png", b"just some text", "image/png")})
+    assert r.status_code == 415
+    assert r.json()["error"] == "unsupported_type"
+
+
+def test_ocr_refuses_a_zip_declared_as_png(client, auth):
+    r = client.post("/v1/ocr", headers=auth, files={"file": ("x.png", b"PK\x03\x04" + b"\0" * 100, "image/png")})
+    assert r.status_code == 415
+
+
+def test_ocr_refuses_a_file_over_the_limit(make_client, auth):
+    c = make_client(MAX_FILE_MB="1")
+    big = PNG_MAGIC + b"\0" * (1536 * 1024)
+    r = c.post("/v1/ocr", headers=auth, files={"file": ("big.png", big, "image/png")})
+    assert r.status_code == 413
+    assert r.json()["error"] == "file_too_large"
+
+
+def test_ocr_without_a_file_is_a_bad_request(client, auth):
+    r = client.post("/v1/ocr", headers=auth, data={"languages": "eng"})
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+
+
+def test_ocr_refuses_an_unsupported_language(client, auth):
+    r = client.post("/v1/ocr", headers=auth, data={"languages": "eng+../../x"}, files={"file": ("a.png", PNG_MAGIC, "image/png")})
+    assert r.status_code == 400
+    assert r.json()["error"] == "unsupported_language"
+
+
+def test_ocr_needs_a_key_before_anything_else(client):
+    r = client.post("/v1/ocr", files={"file": ("x.png", b"text", "image/png")})
+    assert r.status_code == 401
