@@ -1,0 +1,29 @@
+[project]
+name = "soma-ocr"
+version = "0.1.0"
+description = "A small, self-hostable OCR service with an HTTP API (Tesseract)."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi~=0.165.0",
+  "uvicorn~=0.54.0",
+  "python-multipart~=0.0.34",
+  "pytesseract~=0.3.13",
+  "pypdfium2~=5.15",
+  "pillow~=13.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest~=9.2", "httpx2~=2.16"]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
