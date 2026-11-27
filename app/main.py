@@ -7,19 +7,25 @@ import os
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import pytesseract
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import require_client
 from app.config import Settings
 from app.errors import ApiError, install_error_handlers
+from app.home import home_page
 from app.inputs import detect_kind, parse_languages, read_capped
 from app.ocr import read_document
 
 VERSION = "0.1.0"
+STATIC = Path(__file__).resolve().parent / "static"
 log = logging.getLogger("soma_ocr")
 
 
@@ -36,7 +42,9 @@ def create_app(settings: Settings) -> FastAPI:
         title="soma-OCR",
         version=VERSION,
         description="Read printed text from scanned PDFs and JPEG/PNG images. *Soma* is Swahili for “read”.",
+        docs_url=None,
     )
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
     app.state.settings = settings
     app.state.slots = threading.BoundedSemaphore(settings.max_concurrent)
     install_error_handlers(app)
@@ -72,6 +80,18 @@ def create_app(settings: Settings) -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
             expose_headers=["X-Request-Id"],
         )
+
+    @app.get("/", include_in_schema=False, response_class=HTMLResponse)
+    def home() -> str:
+        return home_page(VERSION, engine_name(), installed_languages(), settings.default_languages)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> FileResponse:
+        return FileResponse(STATIC / "favicon.svg", media_type="image/svg+xml")
+
+    @app.get("/docs", include_in_schema=False)
+    def docs() -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url="/openapi.json", title="soma-OCR API", swagger_favicon_url="/static/favicon.svg")
 
     @app.get("/health", tags=["service"])
     def health() -> dict:

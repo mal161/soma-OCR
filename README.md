@@ -1,4 +1,9 @@
-# soma-OCR
+<h1>
+  <picture>
+    <source srcset="app/static/logo-dark.svg" media="(prefers-color-scheme: dark)">
+    <img src="app/static/logo.svg" alt="soma-OCR" width="262" height="48">
+  </picture>
+</h1>
 
 A small, open-source OCR service you can host yourself. Send it a scanned PDF or a photo of a document over HTTP and get the text back, page by page, with a confidence score. *Soma* is Swahili for "read".
 
@@ -38,7 +43,7 @@ curl -H "Authorization: Bearer change-me-to-a-long-random-key" \
 }
 ```
 
-Interactive API docs: <http://localhost:8080/docs>.
+Open <http://localhost:8080> for a short introduction to the instance, or <http://localhost:8080/docs> for the interactive API docs.
 
 ## API (v1)
 
@@ -48,6 +53,7 @@ Interactive API docs: <http://localhost:8080/docs>.
 | `GET /v1/languages` | yes | `{ "languages": ["eng", "swa"] }` |
 | `GET /health` | no | `{ "ok": true, "engine": "tesseract 5.5.0", "languages": [...] }` |
 | `GET /openapi.json`, `GET /docs` | no | Machine-readable and interactive API docs. |
+| `GET /` | no | A short page for people who open the address in a browser. |
 
 Send the key as `Authorization: Bearer <key>`. `confidence` is 0–100 (Tesseract's mean word confidence); a page with no text has `"text": ""` and confidence 0. Every response carries an `X-Request-Id` header; quote it when reporting a problem.
 
@@ -119,6 +125,10 @@ docker build --target test -t soma-ocr:test . && docker run --rm soma-ocr:test
 On Linux with `tesseract-ocr tesseract-ocr-eng tesseract-ocr-swa fonts-dejavu-core` installed: `pip install -e ".[dev]" && pytest`.
 
 Test documents are generated during the test run; no binary fixtures live in the repository. The design is in [docs/design.md](docs/design.md).
+
+## Brand
+
+The logo files are in [`app/static`](app/static): `logo.svg` / `logo-dark.svg` (mark and wordmark), `mark.svg` / `mark-dark.svg` (mark only) and `favicon.svg` (small sizes). Rules are in [DESIGN.md](DESIGN.md).
 
 ## Licence
 
