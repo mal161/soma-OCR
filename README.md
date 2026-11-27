@@ -1,1 +1,125 @@
 # soma-OCR
+
+A small, open-source OCR service you can host yourself. Send it a scanned PDF or a photo of a document over HTTP and get the text back, page by page, with a confidence score. *Soma* is Swahili for "read".
+
+- **Self-hosted:** one Docker image; documents never leave the server you run it on.
+- **Private by design:** nothing is stored, and logs never contain document text or file names.
+- **Simple API:** one endpoint, per-client API keys, OpenAPI docs at `/docs`.
+- **English and Kiswahili** out of the box; any [Tesseract language](https://tesseract-ocr.github.io/tessdoc/Data-Files-in-different-versions.html) with one build setting.
+- **Apache-2.0**, built on [Tesseract 5](https://github.com/tesseract-ocr/tesseract), [FastAPI](https://fastapi.tiangolo.com) and [pypdfium2](https://github.com/pypdfium2-team/pypdfium2).
+
+It reads **printed** text. Handwriting, tables and form fields are out of scope for now.
+
+## Quick start
+
+```sh
+docker build -t soma-ocr .
+docker run --rm -p 8080:8080 -e API_KEYS="client-a:change-me-to-a-long-random-key" soma-ocr
+```
+
+Read a document:
+
+```sh
+curl -H "Authorization: Bearer change-me-to-a-long-random-key" \
+     -F "file=@receipt.png" \
+     -F "languages=eng+swa" \
+     http://localhost:8080/v1/ocr
+```
+
+```json
+{
+  "engine": "tesseract 5.5.0",
+  "languages": "eng+swa",
+  "page_count": 1,
+  "pages": [{ "number": 1, "text": "Receipt for forty thousand shillings", "confidence": 95.8 }],
+  "text": "Receipt for forty thousand shillings",
+  "confidence": 95.8,
+  "duration_ms": 156
+}
+```
+
+Interactive API docs: <http://localhost:8080/docs>.
+
+## API (v1)
+
+| Method and path | Key | What it does |
+|---|---|---|
+| `POST /v1/ocr` | yes | Reads a document. `multipart/form-data`: `file` (PDF, JPEG or PNG) and optional `languages` (installed Tesseract codes joined by `+`, e.g. `eng+swa`; default `DEFAULT_LANGUAGES`). |
+| `GET /v1/languages` | yes | `{ "languages": ["eng", "swa"] }` |
+| `GET /health` | no | `{ "ok": true, "engine": "tesseract 5.5.0", "languages": [...] }` |
+| `GET /openapi.json`, `GET /docs` | no | Machine-readable and interactive API docs. |
+
+Send the key as `Authorization: Bearer <key>`. `confidence` is 0–100 (Tesseract's mean word confidence); a page with no text has `"text": ""` and confidence 0. Every response carries an `X-Request-Id` header; quote it when reporting a problem.
+
+Errors are JSON, `{ "error": "<code>", "message": "<explanation>" }`:
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `bad_request` | No `file` field, or an invalid field. |
+| 400 | `unsupported_language` | A language that is not installed, or a malformed list. |
+| 401 | `unauthorized` | Missing or wrong API key. |
+| 413 | `file_too_large` | The file is larger than `MAX_FILE_MB`. |
+| 413 | `too_many_pages` | The PDF has more pages than `MAX_PAGES` (refused, not truncated). |
+| 413 | `image_too_large` | The image is above 50 megapixels. |
+| 415 | `unsupported_type` | Not a PDF, JPEG or PNG, judged by the file's content, not its name or declared type. |
+| 422 | `unreadable` | The file is corrupt or cannot be opened. |
+| 429 | `busy` | All workers are busy; retry after a few seconds. |
+| 500 | `engine_error` | The OCR engine failed. |
+
+Breaking changes will go to `/v2`; `/v1` keeps working.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `API_KEYS` | *(empty: every `/v1` request is refused)* | Comma-separated `name:key` pairs, e.g. `client-a:key1,client-b:key2`. The name appears in logs; the key never does. |
+| `MAX_FILE_MB` | `10` | Largest accepted file. |
+| `MAX_PAGES` | `20` | Most pages per PDF. |
+| `DEFAULT_LANGUAGES` | `eng` | Languages used when a request names none. |
+| `CORS_ORIGINS` | *(empty: no browser access)* | Comma-separated origins allowed to call the API from a browser. Server-to-server use needs nothing. |
+| `MAX_CONCURRENT` | `2` | Documents read at once; more answers 429 `busy`. Roughly 300–500 MB of memory per slot for a large scan. |
+| `PORT` | `8080` | Port to listen on. |
+
+Use long random keys (for example `openssl rand -hex 32`), one per calling system, so a key can be replaced without affecting others.
+
+### More languages
+
+Language packs are chosen when the image is built:
+
+```sh
+docker build --build-arg TESSERACT_LANGS="eng swa fra ara" -t soma-ocr .
+```
+
+Use Debian's `tesseract-ocr-<code>` package names without the prefix.
+
+## Privacy
+
+- Each document is read in memory and forgotten when the response is sent. Nothing is written to disk or a database.
+- Each request writes one log line: request id, client name, bytes, pages, status and duration. Never text, file names or keys.
+- Host it where your documents are allowed to go. Data-protection laws (such as Kenya's Data Protection Act 2019) may require that documents stay in the country.
+
+## Deploying
+
+The same image runs anywhere Docker does. It listens on `$PORT`, runs as a non-root user and needs no database.
+
+- **Your own server:** `docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 -e API_KEYS=... soma-ocr`, behind your HTTPS reverse proxy (or on a private network next to the system that calls it).
+- **Vercel** (container functions): import the repository as a new project; Vercel builds the root `Dockerfile`. Set `API_KEYS` as a sensitive environment variable. Requests are limited to 4.5 MB there.
+- **Render, Fly.io, Cloud Run and similar:** create a Docker web service from this repository and set `API_KEYS`.
+
+Give it about 2 GB of memory for multi-page scans at the default `MAX_CONCURRENT=2`.
+
+## Development
+
+Tests need Tesseract (`eng`, `swa`) and the DejaVu font, so the easiest way to run them is in Docker:
+
+```sh
+docker build --target test -t soma-ocr:test . && docker run --rm soma-ocr:test
+```
+
+On Linux with `tesseract-ocr tesseract-ocr-eng tesseract-ocr-swa fonts-dejavu-core` installed: `pip install -e ".[dev]" && pytest`.
+
+Test documents are generated during the test run; no binary fixtures live in the repository. The design is in [docs/design.md](docs/design.md).
+
+## Licence
+
+[Apache-2.0](LICENSE).
