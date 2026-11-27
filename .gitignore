@@ -7,3 +7,6 @@ venv/
 build/
 .env
 .vercel
+
+.vercel
+.env*
