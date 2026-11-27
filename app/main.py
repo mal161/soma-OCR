@@ -13,7 +13,7 @@ import pytesseract
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
@@ -21,11 +21,13 @@ from app.auth import require_client
 from app.config import Settings
 from app.errors import ApiError, install_error_handlers
 from app.home import home_page
+from app.schemas import AUTH_RESPONSES, OCR_RESPONSES, HealthOut, LanguagesOut, OcrResponse
 from app.inputs import detect_kind, parse_languages, read_capped
 from app.ocr import read_document
 
 VERSION = "0.1.0"
 STATIC = Path(__file__).resolve().parent / "static"
+BODY_OVERHEAD = 64 * 1024  # multipart boundaries and the languages field
 log = logging.getLogger("soma_ocr")
 
 
@@ -57,7 +59,27 @@ def create_app(settings: Settings) -> FastAPI:
         rid = uuid.uuid4().hex
         request.state.request_id = rid
         started = time.perf_counter()
-        response = await call_next(request)
+        declared = request.headers.get("content-length", "")
+        try:
+            if request.method == "POST" and not declared.isdigit():
+                # Without a declared length the body could only be measured by reading (and spooling) all of it.
+                response = JSONResponse(
+                    {"error": "length_required", "message": "Send the upload with a Content-Length header."},
+                    status_code=411,
+                )
+            elif declared.isdigit() and int(declared) > settings.max_file_bytes + BODY_OVERHEAD:
+                # Refused before reading a byte of the body, and before the key is checked.
+                response = JSONResponse(
+                    {"error": "file_too_large", "message": f"Files may be at most {settings.max_file_bytes // (1024 * 1024)} MB."},
+                    status_code=413,
+                )
+            else:
+                response = await call_next(request)
+        except Exception as e:  # anything unhandled still gets our error format, the request id and a log line
+            log.error("unhandled %s id=%s", type(e).__name__, rid)
+            response = JSONResponse(
+                {"error": "engine_error", "message": "The OCR engine failed on this request."}, status_code=500
+            )
         response.headers["X-Request-Id"] = rid
         log.info(
             "request id=%s method=%s path=%s client=%s bytes=%s pages=%s status=%s duration_ms=%d",
@@ -93,17 +115,17 @@ def create_app(settings: Settings) -> FastAPI:
     def docs() -> HTMLResponse:
         return get_swagger_ui_html(openapi_url="/openapi.json", title="soma-OCR API", swagger_favicon_url="/static/favicon.svg")
 
-    @app.get("/health", tags=["service"])
+    @app.get("/health", tags=["service"], response_model=HealthOut)
     def health() -> dict:
         """Liveness and what this instance can read. No key needed."""
         return {"ok": True, "engine": engine_name(), "languages": installed_languages()}
 
-    @app.get("/v1/languages", tags=["v1"])
+    @app.get("/v1/languages", tags=["v1"], response_model=LanguagesOut, responses=AUTH_RESPONSES)
     def languages(_: str = Depends(require_client)) -> dict:
         """Installed OCR languages (Tesseract codes)."""
         return {"languages": installed_languages()}
 
-    @app.post("/v1/ocr", tags=["v1"])
+    @app.post("/v1/ocr", tags=["v1"], response_model=OcrResponse, responses=OCR_RESPONSES)
     async def ocr(
         request: Request,
         _: str = Depends(require_client),

@@ -64,7 +64,8 @@ Errors are JSON, `{ "error": "<code>", "message": "<explanation>" }`:
 | 400 | `bad_request` | No `file` field, or an invalid field. |
 | 400 | `unsupported_language` | A language that is not installed, or a malformed list. |
 | 401 | `unauthorized` | Missing or wrong API key. |
-| 413 | `file_too_large` | The file is larger than `MAX_FILE_MB`. |
+| 411 | `length_required` | The upload has no `Content-Length` header (curl, browsers and HTTP libraries send one). |
+| 413 | `file_too_large` | The file is larger than `MAX_FILE_MB` (refused before the upload is read). |
 | 413 | `too_many_pages` | The PDF has more pages than `MAX_PAGES` (refused, not truncated). |
 | 413 | `image_too_large` | The image is above 50 megapixels. |
 | 415 | `unsupported_type` | Not a PDF, JPEG or PNG, judged by the file's content, not its name or declared type. |
@@ -100,7 +101,7 @@ Use Debian's `tesseract-ocr-<code>` package names without the prefix.
 
 ## Privacy
 
-- Each document is read in memory and forgotten when the response is sent. Nothing is written to disk or a database.
+- Each document is forgotten when the response is sent. Nothing is kept in a database or on disk: uploads larger than 1 MB are buffered in a temporary file and Tesseract reads each page from a temporary image, and both are deleted when the request ends.
 - Each request writes one log line: request id, client name, bytes, pages, status and duration. Never text, file names or keys.
 - Host it where your documents are allowed to go. Data-protection laws (such as Kenya's Data Protection Act 2019) may require that documents stay in the country.
 
@@ -109,7 +110,16 @@ Use Debian's `tesseract-ocr-<code>` package names without the prefix.
 The same image runs anywhere Docker does. It listens on `$PORT`, runs as a non-root user and needs no database.
 
 - **Your own server:** `docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 -e API_KEYS=... soma-ocr`, behind your HTTPS reverse proxy (or on a private network next to the system that calls it).
-- **Vercel** (container functions): import the repository as a new project; Vercel builds the root `Dockerfile`. Set `API_KEYS` as a sensitive environment variable. Requests are limited to 4.5 MB there.
+- **Vercel** (container functions, beta): Vercel may detect FastAPI and pick its Python preset, which has no Tesseract. Set the preset to Container and tell it the port:
+
+  ```sh
+  vercel link --yes --project soma-ocr
+  vercel project update --framework container --yes
+  printf '8080' | vercel env add PORT production
+  vercel env add API_KEYS production --sensitive   # type client-a:<long random key>
+  printf '4' | vercel env add MAX_FILE_MB production  # Vercel refuses bodies over 4.5 MB itself
+  vercel deploy --prod
+  ```
 - **Render, Fly.io, Cloud Run and similar:** create a Docker web service from this repository and set `API_KEYS`.
 
 Give it about 2 GB of memory at the default `MAX_CONCURRENT=2` (measured worst case: 1.2 GB with two 50-megapixel images at once).
