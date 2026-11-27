@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 import uuid
 
 import pytesseract
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import require_client
 from app.config import Settings
 from app.errors import ApiError, install_error_handlers
 from app.inputs import detect_kind, parse_languages, read_capped
+from app.ocr import read_document
 
 VERSION = "0.1.0"
 log = logging.getLogger("soma_ocr")
@@ -35,6 +38,7 @@ def create_app(settings: Settings) -> FastAPI:
         description="Read printed text from scanned PDFs and JPEG/PNG images. *Soma* is Swahili for “read”.",
     )
     app.state.settings = settings
+    app.state.slots = threading.BoundedSemaphore(settings.max_concurrent)
     install_error_handlers(app)
     if not settings.api_keys:
         log.warning("API_KEYS is empty: every /v1 request will be refused.")
@@ -94,8 +98,16 @@ def create_app(settings: Settings) -> FastAPI:
         kind = detect_kind(data)
         if kind is None:
             raise ApiError(415, "unsupported_type", "Only PDF, JPEG and PNG files can be read.")
-        parse_languages(languages, set(installed_languages()), settings.default_languages)
-        raise ApiError(501, "not_implemented", "Reading is not implemented yet.")
+        langs = parse_languages(languages, set(installed_languages()), settings.default_languages)
+        # A full house answers 429 at once rather than queueing: callers retry, and memory stays bounded.
+        if not app.state.slots.acquire(blocking=False):
+            raise ApiError(429, "busy", "All OCR workers are busy. Retry in a few seconds.")
+        try:
+            result = await run_in_threadpool(read_document, data, kind, langs, settings.max_pages)
+        finally:
+            app.state.slots.release()
+        request.state.pages = len(result.pages)
+        return result.to_json()
 
     return app
 
