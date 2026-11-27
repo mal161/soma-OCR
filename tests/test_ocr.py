@@ -6,11 +6,11 @@ def _post(client, auth, data: bytes, name: str = "doc.png", mime: str = "image/p
 
 
 def test_reads_english_from_a_png(client, auth):
-    r = _post(client, auth, render_png("The advocate received forty thousand shillings"))
+    r = _post(client, auth, render_png("The library received forty thousand books"))
     assert r.status_code == 200, r.text
     body = r.json()
     text = body["text"].lower()
-    for word in ("advocate", "forty", "shillings"):
+    for word in ("library", "forty", "books"):
         assert word in text
     assert body["confidence"] >= 70
     assert body["page_count"] == 1
@@ -21,30 +21,30 @@ def test_reads_english_from_a_png(client, auth):
 
 
 def test_reads_kiswahili_when_asked(client, auth):
-    r = _post(client, auth, render_png("Wakili alipokea shilingi elfu arobaini"), languages="eng+swa")
+    r = _post(client, auth, render_png("Maktaba ilipokea vitabu elfu arobaini"), languages="eng+swa")
     assert r.status_code == 200, r.text
     text = r.json()["text"].lower()
-    assert "wakili" in text
-    assert "shilingi" in text
+    assert "maktaba" in text
+    assert "vitabu" in text
     assert r.json()["languages"] == "eng+swa"
 
 
 def test_reads_each_page_of_a_scanned_pdf(client, auth):
-    pdf = render_scanned_pdf(["First page mentions the advocate", "Second page mentions the receipt"])
+    pdf = render_scanned_pdf(["First page mentions the river", "Second page mentions the mountain"])
     r = _post(client, auth, pdf, name="scan.pdf", mime="application/pdf")
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["page_count"] == 2
     assert body["pages"][1]["number"] == 2
-    assert "advocate" in body["pages"][0]["text"].lower()
-    assert "receipt" in body["pages"][1]["text"].lower()
-    assert "advocate" in body["text"].lower() and "receipt" in body["text"].lower()
+    assert "river" in body["pages"][0]["text"].lower()
+    assert "mountain" in body["pages"][1]["text"].lower()
+    assert "river" in body["text"].lower() and "mountain" in body["text"].lower()
 
 
 def test_turns_a_rotated_phone_photo_upright(client, auth):
-    r = _post(client, auth, render_rotated_jpeg("The advocate kept the money"), name="photo.jpg", mime="image/jpeg")
+    r = _post(client, auth, render_rotated_jpeg("The garden needs more water"), name="photo.jpg", mime="image/jpeg")
     assert r.status_code == 200, r.text
-    assert "advocate" in r.json()["text"].lower()
+    assert "garden" in r.json()["text"].lower()
 
 
 def test_refuses_a_small_file_that_decodes_to_a_huge_image(client, auth):

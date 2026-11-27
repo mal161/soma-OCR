@@ -26,7 +26,7 @@ Read a document:
 
 ```sh
 curl -H "Authorization: Bearer change-me-to-a-long-random-key" \
-     -F "file=@receipt.png" \
+     -F "file=@scan.png" \
      -F "languages=eng+swa" \
      http://localhost:8080/v1/ocr
 ```
@@ -36,8 +36,8 @@ curl -H "Authorization: Bearer change-me-to-a-long-random-key" \
   "engine": "tesseract 5.5.0",
   "languages": "eng+swa",
   "page_count": 1,
-  "pages": [{ "number": 1, "text": "Receipt for forty thousand shillings", "confidence": 95.8 }],
-  "text": "Receipt for forty thousand shillings",
+  "pages": [{ "number": 1, "text": "The library received forty thousand books", "confidence": 95.8 }],
+  "text": "The library received forty thousand books",
   "confidence": 95.8,
   "duration_ms": 156
 }

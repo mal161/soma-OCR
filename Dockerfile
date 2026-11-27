@@ -17,7 +17,8 @@ RUN pip install --no-cache-dir .
 
 FROM base AS test
 RUN pip install --no-cache-dir ".[dev]"
-COPY tests ./tests
+# The whole repository, so the independence test sees every file (.dockerignore keeps out .git and env files).
+COPY . .
 CMD ["pytest", "-q"]
 
 FROM base AS runtime
