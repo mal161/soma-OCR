@@ -36,14 +36,14 @@ Success: a developer who has never seen soma-OCR reads the README, starts it loc
 ## Design
 
 - **Stack:** Python 3.12, FastAPI + Uvicorn, Tesseract 5, pypdfium2, Pillow (greyscale, EXIF rotation, upscaling small images). Runs as a non-root user and listens on `$PORT` (default 8080).
-- **Languages:** the image installs Tesseract language packs from a build argument, `TESSERACT_LANGS` (default `eng swa` — English and Kiswahili); `DEFAULT_LANGUAGES` (default `eng`) is used when a request names none. Requests may ask only for installed languages.
+- **Languages:** the image installs Tesseract language packs from a build argument, `TESSERACT_LANGS` (default `eng swa` — English and Kiswahili); `DEFAULT_LANGUAGES` (default `eng`) is used when a request names none and is checked against the installed languages at startup. Requests may ask only for installed languages.
 - **API v1:**
   - `POST /v1/ocr` — `multipart/form-data`: `file` (PDF, JPEG or PNG) and optional `languages` (e.g. `eng+swa`). Header `Authorization: Bearer <key>`.
     200: `{ "engine": "tesseract 5.x", "languages": "eng+swa", "page_count": n, "pages": [{ "number": 1, "text": "...", "confidence": 0–100 }], "text": "...", "confidence": 0–100, "duration_ms": n }`.
-    Errors as JSON `{ "error": "<code>", "message": "..." }`: 400 bad request or unsupported language, 401 missing/wrong key, 413 file too large or too many pages, 415 unsupported type (checked by the file's magic bytes, not its declared type), 422 unreadable or corrupt file, 429 too busy, 500 engine failure. Every response carries an `X-Request-Id`.
+    Errors as JSON `{ "error": "<code>", "message": "..." }`: 400 bad request or unsupported language, 401 missing/wrong key, 413 file too large or too many pages, 415 unsupported type (checked by the file's magic bytes, not its declared type; a PDF header may start within the first 1024 bytes), 422 unreadable or corrupt file or password-protected PDF (`encrypted_pdf`), 429 too busy, 500 engine failure. Every response carries an `X-Request-Id`.
   - `GET /v1/languages` — installed languages (needs a key).
   - `GET /health` — `{ ok, engine, languages }`, no key, no counts.
-  - OpenAPI at `/openapi.json` and interactive docs at `/docs`.
+  - OpenAPI at `/openapi.json` and interactive docs at `/docs` (Swagger UI served by the instance, no CDN).
   - Breaking changes go to a new version (`/v2`) while `/v1` keeps working.
 - **Settings (env):** `API_KEYS` (`name:key` pairs, comma-separated; e.g. `client-a:…,client-b:…`), `MAX_FILE_MB` (10), `MAX_PAGES` (20, beyond which a document is refused, not truncated), `DEFAULT_LANGUAGES`, `CORS_ORIGINS` (empty = no browser access; server-to-server by default), `PORT`. Keys are compared in constant time; the key's *name* appears in logs, the key never does.
 - **Privacy:** each request's files live in memory or a per-request temporary directory deleted before responding. Logs: request id, client name, bytes, pages, duration, status — never text or file names.

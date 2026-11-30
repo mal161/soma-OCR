@@ -46,6 +46,7 @@ def test_openapi_documents_every_ocr_response(client):
     assert responses["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/OcrResponse")
     assert responses["422"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorBody")
     assert "HTTPValidationError" not in spec["components"]["schemas"]
+    assert "encrypted_pdf" in responses["422"]["description"]
 
 
 def test_an_upload_without_a_declared_length_is_refused(client, auth):

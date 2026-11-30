@@ -16,13 +16,15 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.auth import require_client
 from app.config import Settings
 from app.errors import ApiError, install_error_handlers
 from app.home import home_page
 from app.schemas import AUTH_RESPONSES, OCR_RESPONSES, HealthOut, LanguagesOut, OcrResponse
-from app.inputs import detect_kind, parse_languages, read_capped
+from app.inputs import detect_kind, parse_languages, pdf_header_offset, read_capped, unknown_languages
 from app.ocr import read_document
 
 VERSION = "0.1.0"
@@ -39,7 +41,60 @@ def engine_name() -> str:
     return f"tesseract {pytesseract.get_tesseract_version()}"
 
 
+class RequestIdAndLog:
+    """The outermost layer: gives every HTTP response an X-Request-Id, including the CORS preflight answers that
+    CORSMiddleware sends without calling the app, and logs one metadata line per request: never document text,
+    file names or keys."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        rid = uuid.uuid4().hex
+        state = scope.setdefault("state", {})  # what handlers see as request.state
+        state["request_id"] = rid
+        started = time.perf_counter()
+        status = 500
+
+        async def send_with_id(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                MutableHeaders(scope=message)["X-Request-Id"] = rid
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        finally:
+            log.info(
+                "request id=%s method=%s path=%s client=%s bytes=%s pages=%s status=%s duration_ms=%d",
+                rid,
+                scope["method"],
+                scope["path"],
+                state.get("client", "-"),
+                state.get("bytes", "-"),
+                state.get("pages", "-"),
+                status,
+                (time.perf_counter() - started) * 1000,
+            )
+
+
+def check_default_languages(settings: Settings) -> None:
+    """Fails at startup, not on the first request, when DEFAULT_LANGUAGES names a language that is not installed."""
+    installed = installed_languages()
+    missing = unknown_languages(settings.default_languages, set(installed))
+    if missing:
+        raise ValueError(
+            f"DEFAULT_LANGUAGES names languages that are not installed: {'+'.join(missing)}. "
+            f"Installed: {'+'.join(installed)}. Install more with the TESSERACT_LANGS build argument."
+        )
+
+
 def create_app(settings: Settings) -> FastAPI:
+    check_default_languages(settings)
     app = FastAPI(
         title="soma-OCR",
         version=VERSION,
@@ -54,11 +109,7 @@ def create_app(settings: Settings) -> FastAPI:
         log.warning("API_KEYS is empty: every /v1 request will be refused.")
 
     @app.middleware("http")
-    async def request_id_and_log(request: Request, call_next):
-        # One metadata line per request: never document text, file names or keys.
-        rid = uuid.uuid4().hex
-        request.state.request_id = rid
-        started = time.perf_counter()
+    async def size_checks_and_errors(request: Request, call_next):
         declared = request.headers.get("content-length", "")
         try:
             if request.method == "POST" and not declared.isdigit():
@@ -75,23 +126,11 @@ def create_app(settings: Settings) -> FastAPI:
                 )
             else:
                 response = await call_next(request)
-        except Exception as e:  # anything unhandled still gets our error format, the request id and a log line
-            log.error("unhandled %s id=%s", type(e).__name__, rid)
+        except Exception as e:  # anything unhandled still gets our error format, CORS headers and the request id
+            log.error("unhandled %s id=%s", type(e).__name__, request.state.request_id)
             response = JSONResponse(
                 {"error": "engine_error", "message": "The OCR engine failed on this request."}, status_code=500
             )
-        response.headers["X-Request-Id"] = rid
-        log.info(
-            "request id=%s method=%s path=%s client=%s bytes=%s pages=%s status=%s duration_ms=%d",
-            rid,
-            request.method,
-            request.url.path,
-            getattr(request.state, "client", "-"),
-            getattr(request.state, "bytes", "-"),
-            getattr(request.state, "pages", "-"),
-            response.status_code,
-            (time.perf_counter() - started) * 1000,
-        )
         return response
 
     if settings.cors_origins:
@@ -102,6 +141,8 @@ def create_app(settings: Settings) -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
             expose_headers=["X-Request-Id"],
         )
+    # Added last, so it wraps everything above (the CORS preflight answers included).
+    app.add_middleware(RequestIdAndLog)
 
     @app.get("/", include_in_schema=False, response_class=HTMLResponse)
     def home() -> str:
@@ -113,7 +154,16 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/docs", include_in_schema=False)
     def docs() -> HTMLResponse:
-        return get_swagger_ui_html(openapi_url="/openapi.json", title="soma-OCR API", swagger_favicon_url="/static/favicon.svg")
+        # Swagger UI is vendored in app/static/swagger (see VENDORED.txt): the docs work offline and call no CDN.
+        # No validator badge, which would send the spec's address to the public Swagger validator.
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json",
+            title="soma-OCR API",
+            swagger_js_url="/static/swagger/swagger-ui-bundle.js",
+            swagger_css_url="/static/swagger/swagger-ui.css",
+            swagger_favicon_url="/static/favicon.svg",
+            swagger_ui_parameters={"validatorUrl": None},
+        )
 
     @app.get("/health", tags=["service"], response_model=HealthOut)
     def health() -> dict:
@@ -145,7 +195,8 @@ def create_app(settings: Settings) -> FastAPI:
         if not app.state.slots.acquire(blocking=False):
             raise ApiError(429, "busy", "All OCR workers are busy. Retry in a few seconds.")
         try:
-            result = await run_in_threadpool(read_document, data, kind, langs, settings.max_pages)
+            offset = pdf_header_offset(data) if kind == "pdf" else 0
+            result = await run_in_threadpool(read_document, data, kind, langs, settings.max_pages, offset or 0)
         finally:
             app.state.slots.release()
         request.state.pages = len(result.pages)

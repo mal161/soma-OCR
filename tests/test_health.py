@@ -1,6 +1,7 @@
 import pytest
 
 from app.config import Settings
+from app.main import create_app
 
 
 def test_health_reports_engine_and_languages(client):
@@ -35,3 +36,19 @@ def test_settings_from_env_parses_keys_and_defaults():
 def test_settings_reject_a_malformed_key_pair():
     with pytest.raises(ValueError):
         Settings.from_env({"API_KEYS": "oops"})
+
+
+def test_settings_reject_a_malformed_default_language_list():
+    with pytest.raises(ValueError, match="DEFAULT_LANGUAGES") as e:
+        Settings.from_env({"DEFAULT_LANGUAGES": "eng;rm -rf"})
+    assert "'eng;rm -rf'" in str(e.value)  # names the rejected value
+
+
+def test_startup_fails_when_the_default_language_is_not_installed():
+    with pytest.raises(ValueError, match="DEFAULT_LANGUAGES") as e:
+        create_app(Settings.from_env({"API_KEYS": "a:k", "DEFAULT_LANGUAGES": "eng+klingon"}))
+    assert "klingon" in str(e.value) and "eng" in str(e.value)
+
+
+def test_startup_accepts_installed_default_languages():
+    assert create_app(Settings.from_env({"API_KEYS": "a:k", "DEFAULT_LANGUAGES": "eng+swa"}))

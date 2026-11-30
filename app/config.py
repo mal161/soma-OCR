@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from app.inputs import language_codes
+
 
 def _parse_keys(raw: str) -> dict[str, str]:
     keys: dict[str, str] = {}
@@ -26,6 +28,13 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
+def _languages(env: Mapping[str, str]) -> str:
+    value = (env.get("DEFAULT_LANGUAGES") or "eng").strip()
+    if language_codes(value) is None:
+        raise ValueError(f"DEFAULT_LANGUAGES={value!r} must be Tesseract language codes joined by '+', e.g. eng+swa")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     api_keys: dict[str, str] = field(default_factory=dict)  # client name -> key
@@ -41,7 +50,7 @@ class Settings:
             api_keys=_parse_keys(env.get("API_KEYS", "")),
             max_file_bytes=_positive_int(env, "MAX_FILE_MB", 10) * 1024 * 1024,
             max_pages=_positive_int(env, "MAX_PAGES", 20),
-            default_languages=(env.get("DEFAULT_LANGUAGES") or "eng").strip(),
+            default_languages=_languages(env),
             cors_origins=[o.strip() for o in env.get("CORS_ORIGINS", "").split(",") if o.strip()],
             max_concurrent=_positive_int(env, "MAX_CONCURRENT", 2),
         )

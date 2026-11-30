@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- PDFs with stray bytes before the `%PDF-` header (within the first 1024 bytes, as PDF readers allow) are read instead of refused with 415. The safeguards still apply, including the refusal of PDFs hiding huge images. A file with such a prefix that does not open as a PDF is still answered 415 `unsupported_type` (it is most likely another kind of file that merely contains the marker); `unreadable` stays for files that start with the header.
+- Language codes: every installed traineddata name is accepted, including long ones such as `chi_sim_vert` and script models such as `script/Latin`; anything else, and any name containing a dot, is still refused.
+- `DEFAULT_LANGUAGES` is checked at startup: a malformed value stops the service with a message quoting the value; a language that is not installed stops it with a message naming that language and the installed ones.
+- Password-protected PDFs get their own error, 422 `encrypted_pdf`, instead of `unreadable`. Documented in the OpenAPI responses and the README.
+- CORS preflight (`OPTIONS`) answers carry an `X-Request-Id` and are logged like every other request.
+- The Docker base image is pinned to an exact version and digest (`python:3.12.16-slim-trixie@sha256:5b5f…5016`).
+- `/docs` serves Swagger UI 5.34.1 from the instance itself (`app/static/swagger`, see `VENDORED.txt`) instead of a CDN, with the validator badge turned off: the docs work offline and call no third party.
+
 ## 0.1.0 — first release
 
 - `POST /v1/ocr`: read printed text from scanned PDFs and JPEG/PNG images, per page with confidence scores.

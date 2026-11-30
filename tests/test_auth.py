@@ -61,3 +61,23 @@ def test_cors_allows_configured_origins(make_client):
     c = make_client(CORS_ORIGINS="https://app.example")
     r = c.get("/health", headers={"Origin": "https://app.example"})
     assert r.headers.get("access-control-allow-origin") == "https://app.example"
+
+
+def test_a_cors_preflight_has_a_request_id(make_client):
+    c = make_client(CORS_ORIGINS="https://app.example")
+    preflight = {"Origin": "https://app.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"}
+    r = c.options("/v1/ocr", headers=preflight)
+    assert r.status_code == 200
+    assert r.headers.get("access-control-allow-origin") == "https://app.example"
+    assert r.headers.get("x-request-id")
+    refused = c.options("/v1/ocr", headers={**preflight, "Origin": "https://other.example"})
+    assert refused.status_code == 400
+    assert refused.headers.get("x-request-id")
+
+
+def test_preflights_are_logged_like_other_requests(make_client, caplog):
+    c = make_client(CORS_ORIGINS="https://app.example")
+    with caplog.at_level(logging.INFO, logger="soma_ocr"):
+        r = c.options("/v1/ocr", headers={"Origin": "https://app.example", "Access-Control-Request-Method": "POST"})
+    rid = r.headers["x-request-id"]
+    assert any(f"id={rid}" in rec.getMessage() and "method=OPTIONS" in rec.getMessage() for rec in caplog.records)

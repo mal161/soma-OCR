@@ -69,3 +69,9 @@ def test_small_images_are_still_upscaled_for_legibility():
 
 def test_blank_png_helper_still_works(client, auth):
     assert _post(client, auth, blank_png(), name="b.png", mime="image/png").status_code == 200
+
+
+def test_stray_bytes_before_the_header_do_not_bypass_the_hidden_image_check(client, auth):
+    r = _post(client, auth, b"junk\r\n" + embedded_image_pdf(7200, 7200))
+    assert r.status_code == 413
+    assert r.json()["error"] == "image_too_large"
