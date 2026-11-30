@@ -67,6 +67,18 @@ def _unreadable() -> ApiError:
     return ApiError(422, "unreadable", "The file could not be opened; it may be corrupt.")
 
 
+def _encrypted() -> ApiError:
+    return ApiError(
+        422,
+        "encrypted_pdf",
+        "The PDF is protected with a password, so it cannot be read. Send a copy saved without a password.",
+    )
+
+
+def _is_password_error(e: pdfium.PdfiumError) -> bool:
+    return getattr(e, "err_code", None) == pdfium_c.FPDF_ERR_PASSWORD
+
+
 def _fit_scale(width: float, height: float, wanted: float) -> float:
     """The scale closest to `wanted` that keeps the result within OCR_PIXELS and MAX_SIDE."""
     area = max(width * height, 1.0)
@@ -119,9 +131,10 @@ def _check_embedded_images(page: pdfium.PdfPage) -> None:
 def render_pages(data: bytes, max_pages: int) -> Iterator[Image.Image]:
     """Yields each PDF page as a greyscale image, one at a time, at 300 dpi or less to fit the page budget."""
     try:
+        # pdfium finds a header preceded by stray bytes (within the first 1024) itself, as PDF readers do.
         pdf = pdfium.PdfDocument(data)
     except pdfium.PdfiumError as e:
-        raise _unreadable() from e
+        raise (_encrypted() if _is_password_error(e) else _unreadable()) from e
     try:
         if len(pdf) > max_pages:
             raise ApiError(413, "too_many_pages", f"Documents may have at most {max_pages} pages.")

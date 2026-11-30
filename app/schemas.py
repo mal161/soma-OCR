@@ -47,7 +47,7 @@ OCR_RESPONSES: dict[int | str, dict] = {
     **AUTH_RESPONSES,
     413: _err("`file_too_large`, `too_many_pages` or `image_too_large`."),
     415: _err("`unsupported_type`: not a PDF, JPEG or PNG (judged by content)."),
-    422: _err("`unreadable`: the file is corrupt or cannot be opened."),
+    422: _err("`unreadable`: the file is corrupt or cannot be opened; `encrypted_pdf`: the PDF needs a password."),
     429: _err("`busy`: every worker is busy; retry in a few seconds."),
     500: _err("`engine_error`: the OCR engine failed."),
 }

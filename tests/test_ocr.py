@@ -1,4 +1,4 @@
-from tests.conftest import blank_png, render_png, render_rotated_jpeg, render_scanned_pdf
+from tests.conftest import blank_png, encrypted_pdf, render_png, render_rotated_jpeg, render_scanned_pdf
 
 
 def _post(client, auth, data: bytes, name: str = "doc.png", mime: str = "image/png", **form):
@@ -94,3 +94,17 @@ def test_a_blank_page_has_no_text_and_zero_confidence(client, auth):
     assert r.status_code == 200, r.text
     assert r.json()["text"] == ""
     assert r.json()["confidence"] == 0
+
+
+def test_reads_a_pdf_with_stray_bytes_before_its_header(client, auth):
+    pdf = b"\xef\xbb\xbf\r\n" + render_scanned_pdf(["The harbour opens at dawn"])
+    r = _post(client, auth, pdf, name="scan.pdf", mime="application/pdf")
+    assert r.status_code == 200, r.text
+    assert "harbour" in r.json()["text"].lower()
+
+
+def test_a_password_protected_pdf_has_its_own_error(client, auth):
+    r = _post(client, auth, encrypted_pdf(), name="locked.pdf", mime="application/pdf")
+    assert r.status_code == 422
+    assert r.json()["error"] == "encrypted_pdf"
+    assert "password" in r.json()["message"].lower()

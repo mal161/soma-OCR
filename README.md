@@ -49,10 +49,10 @@ Open <http://localhost:8080> for a short introduction to the instance, or <http:
 
 | Method and path | Key | What it does |
 |---|---|---|
-| `POST /v1/ocr` | yes | Reads a document. `multipart/form-data`: `file` (PDF, JPEG or PNG) and optional `languages` (installed Tesseract codes joined by `+`, e.g. `eng+swa`; default `DEFAULT_LANGUAGES`). |
+| `POST /v1/ocr` | yes | Reads a document. `multipart/form-data`: `file` (PDF, JPEG or PNG) and optional `languages` (installed Tesseract codes joined by `+`, e.g. `eng+swa` or `chi_sim_vert`; default `DEFAULT_LANGUAGES`). |
 | `GET /v1/languages` | yes | `{ "languages": ["eng", "swa"] }` |
 | `GET /health` | no | `{ "ok": true, "engine": "tesseract 5.5.0", "languages": [...] }` |
-| `GET /openapi.json`, `GET /docs` | no | Machine-readable and interactive API docs. |
+| `GET /openapi.json`, `GET /docs` | no | Machine-readable and interactive API docs (Swagger UI is served by the instance itself, so the docs work offline). |
 | `GET /` | no | A short page for people who open the address in a browser. |
 
 Send the key as `Authorization: Bearer <key>`. `confidence` is 0–100 (Tesseract's mean word confidence); a page with no text has `"text": ""` and confidence 0. Every response carries an `X-Request-Id` header; quote it when reporting a problem.
@@ -68,8 +68,9 @@ Errors are JSON, `{ "error": "<code>", "message": "<explanation>" }`:
 | 413 | `file_too_large` | The file is larger than `MAX_FILE_MB` (refused before the upload is read). |
 | 413 | `too_many_pages` | The PDF has more pages than `MAX_PAGES` (refused, not truncated). |
 | 413 | `image_too_large` | The image is above 50 megapixels. |
-| 415 | `unsupported_type` | Not a PDF, JPEG or PNG, judged by the file's content, not its name or declared type. |
+| 415 | `unsupported_type` | Not a PDF, JPEG or PNG, judged by the file's content, not its name or declared type. As in PDF readers, a PDF's `%PDF-` header may start anywhere in the first 1024 bytes. |
 | 422 | `unreadable` | The file is corrupt or cannot be opened. |
+| 422 | `encrypted_pdf` | The PDF is protected with a password; send a copy saved without one. |
 | 429 | `busy` | All workers are busy; retry after a few seconds. |
 | 500 | `engine_error` | The OCR engine failed. |
 
@@ -82,7 +83,7 @@ Breaking changes will go to `/v2`; `/v1` keeps working.
 | `API_KEYS` | *(empty: every `/v1` request is refused)* | Comma-separated `name:key` pairs, e.g. `client-a:key1,client-b:key2`. The name appears in logs; the key never does. |
 | `MAX_FILE_MB` | `10` | Largest accepted file. |
 | `MAX_PAGES` | `20` | Most pages per PDF. |
-| `DEFAULT_LANGUAGES` | `eng` | Languages used when a request names none. |
+| `DEFAULT_LANGUAGES` | `eng` | Languages used when a request names none. The service refuses to start if one of them is not installed. |
 | `CORS_ORIGINS` | *(empty: no browser access)* | Comma-separated origins allowed to call the API from a browser. Server-to-server use needs nothing. |
 | `MAX_CONCURRENT` | `2` | Documents read at once; more answers 429 `busy`. Each slot holds one page at a time and needs up to about 600 MB in the worst case (a 50-megapixel image). |
 | `PORT` | `8080` | Port to listen on. |
@@ -97,7 +98,7 @@ Language packs are chosen when the image is built:
 docker build --build-arg TESSERACT_LANGS="eng swa fra ara" -t soma-ocr .
 ```
 
-Use Debian's `tesseract-ocr-<code>` package names without the prefix.
+Use Debian's `tesseract-ocr-<code>` package names without the prefix. Requests name languages as Tesseract lists them (`GET /v1/languages`), e.g. `chi_sim_vert` or `script/Latin`.
 
 ## Privacy
 

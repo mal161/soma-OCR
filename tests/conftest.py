@@ -98,7 +98,7 @@ def transparent_png(text: str) -> bytes:
 import zlib  # noqa: E402
 
 
-def build_pdf(objs: list[bytes]) -> bytes:
+def build_pdf(objs: list[bytes], trailer_extra: bytes = b"") -> bytes:
     """objs are the bodies of objects 1..n; object 1 must be the catalog."""
     out = io.BytesIO()
     out.write(b"%PDF-1.7\n")
@@ -110,7 +110,7 @@ def build_pdf(objs: list[bytes]) -> bytes:
     out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1))
     for o in offsets:
         out.write(b"%010d 00000 n \n" % o)
-    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref))
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R%s >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, trailer_extra, xref))
     return out.getvalue()
 
 
@@ -136,3 +136,18 @@ def embedded_image_pdf(px_w: int, px_h: int) -> bytes:
         b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"
         % (px_w, px_h, len(data)) + data + b"\nendstream",
     ])
+
+
+def encrypted_pdf() -> bytes:
+    """A one-page PDF locked with a user password (standard security handler, RC4 40-bit), so it cannot be opened
+    without the password. Its /O and /U entries match no password, which is all a reader needs to ask for one."""
+    o, u = bytes(range(32)).hex().encode(), bytes(range(32, 64)).hex().encode()
+    return build_pdf(
+        [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            b"<< /Filter /Standard /V 1 /R 2 /O <%s> /U <%s> /P -44 >>" % (o, u),
+        ],
+        trailer_extra=b" /Encrypt 4 0 R /ID [<0123456789abcdef0123456789abcdef> <0123456789abcdef0123456789abcdef>]",
+    )
