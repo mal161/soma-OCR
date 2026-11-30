@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 packages = ["app"]
 
 [tool.setuptools.package-data]
-app = ["static/*.svg"]
+app = ["static/*.svg", "static/swagger/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

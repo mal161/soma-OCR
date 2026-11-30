@@ -1,0 +1,14 @@
+Swagger UI, served at /docs by this instance so the API docs work offline and call no third party.
+
+Package:   swagger-ui-dist 5.34.1 (Apache-2.0, see LICENSE and NOTICE in this folder)
+Source:    https://registry.npmjs.org/swagger-ui-dist/-/swagger-ui-dist-5.34.1.tgz
+Integrity: sha512-VSr8fXfI93obYaQicLJbLUKGRxDojj/SfRJDDLCioGTUBj4BK/Nj4eE9jCeCAnJxVLi7iS+08PbiZLyrQKBkJQ==
+Files:     swagger-ui-bundle.js, swagger-ui-bundle.js.LICENSE.txt, swagger-ui.css, LICENSE, NOTICE (unchanged)
+
+SHA-256
+36eeb4d5640b9c036b1d0f854499af1cceebbdb260b790a03a18be5e8488fbf5  swagger-ui-bundle.js
+37eb6e7e59aed57b2c1acf076574b818ea07b74265717e0bd67b59e0baf9abbb  swagger-ui-bundle.js.LICENSE.txt
+c3cfe8248c4b0b89673600fb829924eafbac6de4bc4b2b06f5f5243483074d0a  swagger-ui.css
+
+To update: `npm pack swagger-ui-dist@<version>` (npm checks the integrity), copy the same files from the
+tarball's package/ folder, update this file, and run the tests (they check that /docs loads these files).

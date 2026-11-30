@@ -113,7 +113,16 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.get("/docs", include_in_schema=False)
     def docs() -> HTMLResponse:
-        return get_swagger_ui_html(openapi_url="/openapi.json", title="soma-OCR API", swagger_favicon_url="/static/favicon.svg")
+        # Swagger UI is vendored in app/static/swagger (see VENDORED.txt): the docs work offline and call no CDN.
+        # No validator badge, which would send the spec's address to the public Swagger validator.
+        return get_swagger_ui_html(
+            openapi_url="/openapi.json",
+            title="soma-OCR API",
+            swagger_js_url="/static/swagger/swagger-ui-bundle.js",
+            swagger_css_url="/static/swagger/swagger-ui.css",
+            swagger_favicon_url="/static/favicon.svg",
+            swagger_ui_parameters={"validatorUrl": None},
+        )
 
     @app.get("/health", tags=["service"], response_model=HealthOut)
     def health() -> dict:
