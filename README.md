@@ -100,6 +100,19 @@ docker build --build-arg TESSERACT_LANGS="eng swa fra ara" -t soma-ocr .
 
 Use Debian's `tesseract-ocr-<code>` package names without the prefix. Requests name languages as Tesseract lists them (`GET /v1/languages`), e.g. `chi_sim_vert` or `script/Latin`.
 
+## How pages are prepared
+
+Before Tesseract reads a page, soma-OCR:
+
+1. turns it upright from the photo's rotation tag, converts it to greyscale and sizes it for reading (PDF pages at 300 dpi, small images enlarged);
+2. evens out shadows and uneven lighting, only when the paper's brightness varies across the page, so clean scans and photocopies are left alone;
+3. turns sideways or upside-down pages upright with Tesseract's orientation detection (a page with too little text to judge is left as it is);
+4. straightens pages tilted by up to 10 degrees.
+
+On the benchmark in [`bench/`](bench) this takes the mean character error rate on damaged pages from 22.7% to 2.3%, with clean pages unchanged, for about one second more per full A4 page. The results, and the options measured but not adopted, are in [bench/RESULTS.md](bench/RESULTS.md). Run it with `docker run --rm soma-ocr:test python bench/accuracy.py`.
+
+What still helps most is a good input: a flat scan at 200–300 dpi in good light, the right languages selected, and the original digital PDF when one exists.
+
 ## Privacy
 
 - Each document is forgotten when the response is sent. Nothing is kept in a database or on disk: uploads larger than 1 MB are buffered in a temporary file and Tesseract reads each page from a temporary image, and both are deleted when the request ends.

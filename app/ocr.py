@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 import pytesseract
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 
 from app.errors import ApiError
 
@@ -35,6 +35,18 @@ OCR_PIXELS = 25_000_000
 MAX_SIDE = 32_000
 PDF_DPI = 300
 MIN_SHORT_SIDE = 1000  # smaller images are upscaled x2: Tesseract reads small text poorly
+
+
+@dataclass(frozen=True)
+class OcrOptions:
+    """Clean-up applied to each page before and around Tesseract. bench/accuracy.py measures each against `none`."""
+
+    orient: bool = False  # turn sideways or upside-down pages upright (Tesseract's orientation detection)
+    deskew: bool = False  # straighten pages tilted by a few degrees
+    normalize: bool = False  # even out shadows and faint print before reading
+
+
+DEFAULT_OPTIONS = OcrOptions(orient=True, deskew=True, normalize=True)
 
 
 @dataclass
@@ -103,6 +115,77 @@ def prepare_image(img: Image.Image) -> Image.Image:
         size = (max(1, round(img.width * scale)), max(1, round(img.height * scale)))
         img = img.resize(size, Image.Resampling.LANCZOS)
     return img
+
+
+# --- Page clean-up (OcrOptions). All in greyscale ("L", one byte per pixel) to keep to the one-page memory rule. ---
+
+OSD_MIN_CONFIDENCE = 2.0  # Tesseract's orientation confidence; real pages score about 10, guesses below 2
+OSD_MAX_SIDE = 1600  # orientation is judged on a copy at most this long, which is plenty and much faster
+UNEVEN_BACKGROUND = 40  # grey levels between the brightest and darkest paper: more than this is a shadow
+SKEW_MAX_DEGREES = 10.0
+SKEW_SAMPLE_SIDE = 900
+
+
+def even_out(img: Image.Image) -> Image.Image:
+    """Removes shadows and uneven lighting: the page's background (estimated from a small, blurred copy with the
+    text filled in) is subtracted, so the paper comes out evenly white and the text keeps its contrast.
+
+    An evenly lit page (background varying by less than UNEVEN_BACKGROUND levels: clean scans, faint print,
+    photocopies) is returned as it is: there the clean-up would only amplify speckle."""
+    small = img.resize((max(1, img.width // 8), max(1, img.height // 8)), Image.Resampling.BOX)
+    background = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(3))
+    darkest, brightest = background.getextrema()
+    if brightest - darkest < UNEVEN_BACKGROUND:
+        return img
+    background = background.resize(img.size, Image.Resampling.BILINEAR)
+    ink = ImageChops.subtract(background, img)  # how much darker than its surroundings each pixel is
+    del background
+    # Trim only the bright end (paper noise): trimming the dark end would turn the soft edges of sparse text to
+    # solid black and merge the letters.
+    return ImageOps.autocontrast(ImageChops.invert(ink), cutoff=(0, 0.5))
+
+
+def upright(img: Image.Image) -> Image.Image:
+    """Turns a sideways or upside-down page upright with Tesseract's orientation detection. A page with too little
+    text to judge, or an unsure answer, is left as it is."""
+    probe = img.copy()
+    probe.thumbnail((OSD_MAX_SIDE, OSD_MAX_SIDE))
+    try:
+        osd = pytesseract.image_to_osd(probe, output_type=pytesseract.Output.DICT, config="--psm 0")
+    except pytesseract.TesseractError:
+        return img
+    finally:
+        del probe
+    angle = int(osd.get("rotate", 0)) % 360
+    if angle and float(osd.get("orientation_conf", 0)) >= OSD_MIN_CONFIDENCE:
+        return img.rotate(-angle, expand=True, fillcolor=255)
+    return img
+
+
+def skew_angle(img: Image.Image) -> float:
+    """The small rotation (degrees, within ±10) that makes text lines horizontal: the angle at which rows of the page
+    are most sharply either ink or paper (the variance of the row profile peaks). 0 when no angle is clearly better."""
+    sample = ImageOps.autocontrast(img.copy())
+    sample.thumbnail((SKEW_SAMPLE_SIDE, SKEW_SAMPLE_SIDE))
+    ink = sample.point(lambda v: 255 if v < 128 else 0)
+    del sample
+
+    def sharpness(angle: float) -> float:
+        turned = ink.rotate(angle, resample=Image.Resampling.BILINEAR, fillcolor=0)
+        return ImageStat.Stat(turned.resize((1, turned.height), Image.Resampling.BOX)).var[0]
+
+    level = sharpness(0.0)
+    # Whole degrees first, then tenths around the best one: about 40 trial rotations of a small copy.
+    best = max((float(a) for a in range(-int(SKEW_MAX_DEGREES), int(SKEW_MAX_DEGREES) + 1)), key=sharpness)
+    best = max((best + d / 10 for d in range(-9, 10)), key=sharpness)
+    return round(best, 1) if sharpness(best) > level * 1.05 else 0.0
+
+
+def straighten(img: Image.Image) -> Image.Image:
+    angle = skew_angle(img)
+    if abs(angle) < 0.3:
+        return img
+    return img.rotate(angle, expand=True, fillcolor=255, resample=Image.Resampling.BICUBIC)
 
 
 def _open_image(data: bytes) -> Image.Image:
@@ -190,7 +273,14 @@ def _read_page(img: Image.Image, number: int, languages: str) -> tuple[PageResul
     return PageResult(number=number, text=text, confidence=confidence), len(confidences)
 
 
-def read_document(data: bytes, kind: str, languages: str, max_pages: int, pdf_header_offset: int = 0) -> OcrResult:
+def read_document(
+    data: bytes,
+    kind: str,
+    languages: str,
+    max_pages: int,
+    pdf_header_offset: int = 0,
+    options: OcrOptions = DEFAULT_OPTIONS,
+) -> OcrResult:
     started = time.perf_counter()
     images = render_pages(data, max_pages, pdf_header_offset) if kind == "pdf" else _single_image(data)
     pages: list[PageResult] = []
@@ -199,6 +289,12 @@ def read_document(data: bytes, kind: str, languages: str, max_pages: int, pdf_he
     for n, raw in enumerate(images, start=1):
         img = prepare_image(raw)
         del raw  # the original is released before Tesseract runs: one page in memory at a time
+        if options.normalize:
+            img = even_out(img)
+        if options.orient:
+            img = upright(img)
+        if options.deskew:
+            img = straighten(img)
         page, count = _read_page(img, n, languages)
         del img
         pages.append(page)

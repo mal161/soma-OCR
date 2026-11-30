@@ -61,3 +61,11 @@ Success: a developer who has never seen soma-OCR reads the README, starts it loc
 - **Image size guard:** images above 50 megapixels are refused with 413 `image_too_large`, checked from the file header before decoding; PDF pages are rendered at 300 dpi, or lower for oversized pages so no page exceeds that size.
 - **Concurrency:** `MAX_CONCURRENT` (default 2) documents are read at once; when every slot is taken the service answers 429 `busy` immediately instead of queueing, so memory stays bounded and callers retry.
 - **Confidence:** a page's confidence is the mean of Tesseract's word confidences; the document's is the word-weighted mean over its pages; a page with no words has text `""` and confidence 0.
+
+## Decisions after v0.1: page clean-up
+
+- Every page gets orientation detection, deskew and (when the background is uneven) shadow removal before reading, configured in `app/ocr.py` `OcrOptions` and measured by `bench/accuracy.py`.
+- Orientation detection runs on every page, not only on low-confidence ones: a sideways receipt was read 30% wrong at 96% confidence, so confidence cannot decide it.
+- Shadow removal is skipped when the paper's brightness varies by fewer than 40 grey levels: on evenly lit photocopies it only amplified speckle (a letter went from 0% to 0.5% errors).
+- Not adopted, with numbers in `bench/RESULTS.md`: Tesseract's "best" models (small gain on the worst page only, 25% slower, 15 MB larger), a contrast stretch on every page (mixed), and single-column layout by default (fixes receipts but would mis-order multi-column documents; a candidate for an opt-in setting).
+
