@@ -2,7 +2,10 @@
 # Build:  docker build -t soma-ocr .
 # Tests:  docker build --target test -t soma-ocr:test . && docker run --rm soma-ocr:test
 
-FROM python:3.12-slim AS base
+# Base pinned to an exact Python and Debian release and to the content digest of its multi-platform index
+# (`docker buildx imagetools inspect python:3.12.16-slim-trixie`), so every build starts from the same bytes.
+# To update: pick the new tag, read its index digest the same way, change both, and run the tests.
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 # Tesseract language packs to install (space-separated Tesseract codes, e.g. "eng swa fra").
 ARG TESSERACT_LANGS="eng swa"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
