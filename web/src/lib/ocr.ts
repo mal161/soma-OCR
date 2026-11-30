@@ -56,11 +56,17 @@ export function checkFile(file: { name: string; size: number; type: string }, co
   if (!TYPES.has(file.type) && !EXTENSIONS.test(file.name)) {
     return { code: "unsupported_type", message: "Choose a PDF, JPEG or PNG file." };
   }
-  if (file.size > config.maxFileMb * 1024 * 1024) {
-    return { code: "file_too_large", message: `This file is ${formatBytes(file.size)}. This instance accepts up to ${config.maxFileMb} MB.` };
+  // A PDF is cut into parts that fit the instance's limits (see parts.ts), so only the browser's own limit applies.
+  const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+  const limitMb = pdf ? Math.max(MAX_PDF_MB, config.maxFileMb) : config.maxFileMb;
+  if (file.size > limitMb * 1024 * 1024) {
+    return { code: "file_too_large", message: `This file is ${formatBytes(file.size)}. This page accepts ${pdf ? "PDFs" : "images"} up to ${limitMb} MB.` };
   }
   return null;
 }
+
+/** The largest PDF this page will cut into parts in the browser. */
+export const MAX_PDF_MB = 100;
 
 /** Sends one document to /v1/ocr. Never throws: network failures come back as the `network` code. */
 export async function readDocument(args: {

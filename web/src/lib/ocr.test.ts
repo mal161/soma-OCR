@@ -23,9 +23,15 @@ describe("checkFile", () => {
   });
   it("refuses other types and oversize files before uploading, with the limit in the message", () => {
     expect(checkFile({ name: "notes.docx", size: 10, type: "application/vnd.openxmlformats" }, config)?.code).toBe("unsupported_type");
-    const big = checkFile({ name: "scan.pdf", size: 5 * 1024 * 1024, type: "application/pdf" }, config);
+    const big = checkFile({ name: "photo.png", size: 5 * 1024 * 1024, type: "image/png" }, config);
     expect(big?.code).toBe("file_too_large");
     expect(big?.message).toContain("4 MB");
+  });
+  it("accepts a PDF over the size limit (it is read in parts), up to a limit the browser can handle", () => {
+    expect(checkFile({ name: "deed.pdf", size: 30 * 1024 * 1024, type: "application/pdf" }, config)).toBeNull();
+    const huge = checkFile({ name: "deed.pdf", size: 101 * 1024 * 1024, type: "application/pdf" }, config);
+    expect(huge?.code).toBe("file_too_large");
+    expect(huge?.message).toContain("100 MB");
   });
 });
 
