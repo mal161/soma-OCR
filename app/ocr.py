@@ -273,19 +273,17 @@ def _read_page(img: Image.Image, number: int, languages: str) -> tuple[PageResul
     return PageResult(number=number, text=text, confidence=confidence), len(confidences)
 
 
-def read_document(
+def iter_pages(
     data: bytes,
     kind: str,
     languages: str,
     max_pages: int,
     pdf_header_offset: int = 0,
     options: OcrOptions = DEFAULT_OPTIONS,
-) -> OcrResult:
-    started = time.perf_counter()
+) -> Iterator[tuple[PageResult, int]]:
+    """Reads the document one page at a time, yielding each page and its word count as soon as it is read.
+    Problems with the file itself (type, size, page count, password) are raised before the first page."""
     images = render_pages(data, max_pages, pdf_header_offset) if kind == "pdf" else _single_image(data)
-    pages: list[PageResult] = []
-    weighted = 0.0
-    words = 0
     for n, raw in enumerate(images, start=1):
         img = prepare_image(raw)
         del raw  # the original is released before Tesseract runs: one page in memory at a time
@@ -297,11 +295,31 @@ def read_document(
             img = straighten(img)
         page, count = _read_page(img, n, languages)
         del img
+        yield page, count
+
+
+def engine_name() -> str:
+    return f"tesseract {pytesseract.get_tesseract_version()}"
+
+
+def read_document(
+    data: bytes,
+    kind: str,
+    languages: str,
+    max_pages: int,
+    pdf_header_offset: int = 0,
+    options: OcrOptions = DEFAULT_OPTIONS,
+) -> OcrResult:
+    started = time.perf_counter()
+    pages: list[PageResult] = []
+    weighted = 0.0
+    words = 0
+    for page, count in iter_pages(data, kind, languages, max_pages, pdf_header_offset, options):
         pages.append(page)
         weighted += page.confidence * count
         words += count
     return OcrResult(
-        engine=f"tesseract {pytesseract.get_tesseract_version()}",
+        engine=engine_name(),
         languages=languages,
         pages=pages,
         text="\n\n".join(p.text for p in pages if p.text),

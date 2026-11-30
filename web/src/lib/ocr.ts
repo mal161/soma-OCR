@@ -104,6 +104,98 @@ export async function readDocument(args: {
   };
 }
 
+/**
+ * Sends one document to /v1/ocr/stream and calls `onPage` for each page the moment the service has read it.
+ * Resolves with the whole result once the summary line arrives. Problems with the file come back before any page,
+ * exactly as from /v1/ocr. Never throws.
+ */
+export async function streamDocument(args: {
+  file: Blob;
+  fileName: string;
+  key: string;
+  languages: string;
+  onPage: (page: PageOut) => void;
+  signal?: AbortSignal;
+  fetcher?: (url: string, init?: RequestInit) => Promise<Response>;
+}): Promise<ReadOutcome> {
+  const fetcher = args.fetcher ?? fetch;
+  const body = new FormData();
+  body.append("file", args.file, args.fileName);
+  body.append("languages", args.languages);
+  let res: Response;
+  try {
+    res = await fetcher("/v1/ocr/stream", { method: "POST", headers: { Authorization: `Bearer ${args.key}` }, body, signal: args.signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") {
+      return { ok: false, status: 0, code: "cancelled", message: "Reading was cancelled.", requestId: null };
+    }
+    return { ok: false, status: 0, code: "network", message: "The service could not be reached.", requestId: null };
+  }
+  const requestId = res.headers.get("X-Request-Id");
+  if (!res.ok || !res.body) {
+    let json: { error?: unknown; message?: unknown } = {};
+    try {
+      json = (await res.json()) ?? {};
+    } catch {
+      json = {};
+    }
+    return {
+      ok: false,
+      status: res.status,
+      code: typeof json.error === "string" ? json.error : `http_${res.status}`,
+      message: typeof json.message === "string" ? json.message : `The service answered ${res.status}.`,
+      requestId,
+    };
+  }
+
+  const pages: PageOut[] = [];
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buffer += value;
+      // Every complete line is one JSON object; the last, partial line waits for the next chunk.
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        if (!line) continue;
+        const msg = JSON.parse(line) as { type: string } & Record<string, unknown>;
+        if (msg.type === "page") {
+          const page = { number: Number(msg.number), text: String(msg.text ?? ""), confidence: Number(msg.confidence) };
+          pages.push(page);
+          args.onPage(page);
+        } else if (msg.type === "done") {
+          return {
+            ok: true,
+            requestId,
+            result: {
+              engine: String(msg.engine),
+              languages: String(msg.languages),
+              page_count: Number(msg.page_count),
+              pages,
+              text: pages.map((p) => p.text).filter(Boolean).join("\n\n"),
+              confidence: Number(msg.confidence),
+              duration_ms: Number(msg.duration_ms),
+            },
+          };
+        } else if (msg.type === "error") {
+          return { ok: false, status: res.status, code: String(msg.error), message: String(msg.message ?? ""), requestId };
+        }
+      }
+      if (done) break;
+    }
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") {
+      return { ok: false, status: 0, code: "cancelled", message: "Reading was cancelled.", requestId };
+    }
+    return { ok: false, status: 0, code: "network", message: "The connection was lost while reading.", requestId };
+  }
+  return { ok: false, status: res.status, code: "interrupted", message: "The service stopped before the last page.", requestId };
+}
+
 const ERRORS: Record<string, { title: string; hint: string }> = {
   unauthorized: { title: "The API key was not accepted", hint: "Check the key: it is the part after the client name, e.g. after “client-a:”." },
   unsupported_type: { title: "This file type cannot be read", hint: "Send a PDF, a JPEG or a PNG." },
@@ -119,6 +211,7 @@ const ERRORS: Record<string, { title: string; hint: string }> = {
   bad_request: { title: "The request was incomplete", hint: "Choose a file and try again." },
   network: { title: "The service could not be reached", hint: "Check your connection, or whether this instance is running." },
   cancelled: { title: "Reading was cancelled", hint: "Choose Read text to start again." },
+  interrupted: { title: "Reading stopped before the last page", hint: "The pages read so far are kept. Choose Read text to try again." },
 };
 
 /** A short title and the next step for an error code from the service (or from this page). */
@@ -126,10 +219,13 @@ export function describeError(code: string): { title: string; hint: string } {
   return ERRORS[code] ?? { title: "The request failed", hint: "Try again. If it keeps failing, quote the request id to whoever runs this instance." };
 }
 
-/** A ready-to-run curl for this instance. The key stays a shell variable: the page never prints a real key. */
-export function curlCommand(origin: string, languages: string, fileName: string): string {
+/**
+ * A ready-to-run curl for this instance. The key stays a shell variable: the page never prints a real key.
+ * `stream`: the page-by-page endpoint, with curl's buffering off (-N) so each page prints as it arrives.
+ */
+export function curlCommand(origin: string, languages: string, fileName: string, stream = false): string {
   return [
-    `curl ${origin}/v1/ocr \\`,
+    `curl ${stream ? "-N " : ""}${origin}/v1/ocr${stream ? "/stream" : ""} \\`,
     `  -H "Authorization: Bearer $SOMA_KEY" \\`,
     `  -F "languages=${languages}" \\`,
     `  -F "file=@${fileName}"`,

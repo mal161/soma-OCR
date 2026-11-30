@@ -9,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CodeBlock } from "@/components/CodeBlock";
 import { PaperSheet } from "@/components/PaperSheet";
 import { config } from "@/lib/config";
-import { checkFile, curlCommand, describeError, formatBytes, readDocument, type OcrResult } from "@/lib/ocr";
+import { checkFile, curlCommand, describeError, formatBytes, streamDocument, type OcrResult, type PageOut } from "@/lib/ocr";
 import { cn } from "@/lib/utils";
 
 type Run =
@@ -74,6 +74,9 @@ export function Playground() {
   const [fieldError, setFieldError] = useState<{ field: "file" | "key" | "languages"; message: string } | null>(null);
   const [run, setRun] = useState<Run>({ state: "idle" });
   const [page, setPage] = useState(1);
+  // Pages arrive one by one while reading; the sheet follows the newest until someone picks a page.
+  const [livePages, setLivePages] = useState<PageOut[]>([]);
+  const [follow, setFollow] = useState(true);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -101,10 +104,19 @@ export function Playground() {
     const controller = new AbortController();
     abortRef.current = controller;
     setRun({ state: "reading", startedAt: Date.now() });
-    const outcome = await readDocument({ file, fileName: file.name, key: key.trim(), languages: langs.join("+"), signal: controller.signal });
+    setLivePages([]);
+    setFollow(true);
+    setPage(1);
+    const outcome = await streamDocument({
+      file,
+      fileName: file.name,
+      key: key.trim(),
+      languages: langs.join("+"),
+      signal: controller.signal,
+      onPage: (p) => setLivePages((prev) => [...prev, p]),
+    });
     abortRef.current = null;
     if (outcome.ok) {
-      setPage(1);
       setRun({ state: "done", result: outcome.result, requestId: outcome.requestId });
     } else {
       setRun({ state: "error", code: outcome.code, message: outcome.message, requestId: outcome.requestId });
@@ -113,7 +125,10 @@ export function Playground() {
 
   const reading = run.state === "reading";
   const result = run.state === "done" ? run.result : null;
-  const current = result?.pages.find((p) => p.number === page) ?? result?.pages[0];
+  // While reading (or after a failure part-way) the pages read so far are shown; once done, the full result.
+  const shown = result ? result.pages : livePages;
+  const selected = follow && !result ? shown[shown.length - 1]?.number : page;
+  const current = shown.find((p) => p.number === selected) ?? shown[0];
   const languages = langs.join("+") || config.defaultLanguages;
 
   return (
@@ -267,9 +282,13 @@ export function Playground() {
 
         <section aria-label="Result" className="flex min-w-0 flex-col gap-6">
           <p role="status" className="sr-only">
-            {reading ? "Reading the document" : result ? `Read ${result.page_count} page${result.page_count === 1 ? "" : "s"}` : ""}
+            {reading
+              ? `Reading the document, ${shown.length} page${shown.length === 1 ? "" : "s"} read so far`
+              : result
+                ? `Read ${result.page_count} page${result.page_count === 1 ? "" : "s"}`
+                : ""}
           </p>
-          {!result ? (
+          {shown.length === 0 ? (
             <div className="rounded-xl border bg-card px-6 py-12 sm:px-12">
               <PaperSheet
                 state={reading ? "reading" : "empty"}
@@ -290,11 +309,15 @@ export function Playground() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <TabsList>
                   <TabsTrigger value="text">Text</TabsTrigger>
-                  <TabsTrigger value="json">JSON</TabsTrigger>
+                  <TabsTrigger value="json" disabled={!result}>
+                    JSON
+                  </TabsTrigger>
                   <TabsTrigger value="curl">curl</TabsTrigger>
                 </TabsList>
                 <p className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {result.page_count} page{result.page_count === 1 ? "" : "s"} · {(result.duration_ms / 1000).toFixed(1)}s
+                  {result
+                    ? `${result.page_count} page${result.page_count === 1 ? "" : "s"} · ${(result.duration_ms / 1000).toFixed(1)}s`
+                    : `${shown.length} page${shown.length === 1 ? "" : "s"} read${reading ? ` · ${elapsed}s` : ""}`}
                   {run.state === "done" && run.requestId ? ` · ${run.requestId.slice(0, 12)}` : ""}
                 </p>
               </div>
@@ -303,7 +326,14 @@ export function Playground() {
                 <div className="rounded-xl border bg-card px-6 py-10 sm:px-12">
                   <PaperSheet
                     state="text"
-                    caption={current ? <span className="inline-flex justify-center"><Confidence value={current.confidence} /></span> : null}
+                    caption={
+                      current ? (
+                        <span className="inline-flex flex-col items-center gap-2">
+                          <Confidence value={current.confidence} />
+                          {reading && <span className="text-xs">Reading the next page…</span>}
+                        </span>
+                      ) : null
+                    }
                   >
                     {current && current.text.trim() ? (
                       <p className="text-[15px] leading-7 whitespace-pre-wrap">{current.text}</p>
@@ -313,16 +343,19 @@ export function Playground() {
                   </PaperSheet>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  {result.pages.length > 1 ? (
+                  {shown.length > 1 ? (
                     <nav aria-label="Pages" className="flex flex-wrap gap-1">
-                      {result.pages.map((p) => (
+                      {shown.map((p) => (
                         <Button
                           key={p.number}
                           type="button"
                           size="sm"
-                          variant={p.number === (current?.number ?? 1) ? "secondary" : "ghost"}
-                          aria-current={p.number === (current?.number ?? 1) ? "page" : undefined}
-                          onClick={() => setPage(p.number)}
+                          variant={p.number === current?.number ? "secondary" : "ghost"}
+                          aria-current={p.number === current?.number ? "page" : undefined}
+                          onClick={() => {
+                            setFollow(false);
+                            setPage(p.number);
+                          }}
                           className="font-mono text-xs tabular-nums"
                         >
                           Page {p.number}
@@ -334,16 +367,16 @@ export function Playground() {
                   )}
                   <div className="flex gap-2">
                     {current && <CopyButton text={current.text} label="Copy page" />}
-                    {result.pages.length > 1 && <CopyButton text={result.text} label="Copy all" />}
+                    {shown.length > 1 && (
+                      <CopyButton text={shown.map((p) => p.text).filter(Boolean).join("\n\n")} label={result ? "Copy all" : "Copy pages so far"} />
+                    )}
                   </div>
                 </div>
               </TabsContent>
 
-              <TabsContent value="json">
-                <CodeBlock label="Response" code={JSON.stringify(result, null, 2)} />
-              </TabsContent>
+              <TabsContent value="json">{result && <CodeBlock label="Response" code={JSON.stringify(result, null, 2)} />}</TabsContent>
               <TabsContent value="curl">
-                <CodeBlock label="Same request" code={curlCommand(window.location.origin, languages, file?.name ?? "scan.pdf")} />
+                <CodeBlock label="Same request (streamed)" code={curlCommand(window.location.origin, languages, file?.name ?? "scan.pdf", true)} />
               </TabsContent>
             </Tabs>
           )}
