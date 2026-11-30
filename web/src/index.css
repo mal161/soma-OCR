@@ -1,0 +1,148 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/roboto";
+@import "@fontsource-variable/roboto-mono";
+
+/*
+ * soma-OCR console tokens (DESIGN.md). Graphite neutrals with a faint ink tint, hairline borders, no shadows on
+ * surfaces. The highlighter yellow is the signature: only on the line being read and in the headline mark.
+ * shadcn's semantic names are kept; only the values are ours.
+ */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: #fbfbfa;
+  --foreground: #161a18;
+  --card: #ffffff;
+  --card-foreground: #161a18;
+  --popover: #ffffff;
+  --popover-foreground: #161a18;
+  --primary: #161a18;
+  --primary-foreground: #fbfbfa;
+  --secondary: #f1f3f0;
+  --secondary-foreground: #161a18;
+  --muted: #f1f3f0;
+  --muted-foreground: #5b645f;
+  --accent: #eef0ed;
+  --accent-foreground: #161a18;
+  --destructive: #b42318;
+  --success: #1d7a4b;
+  --warning: #9a5b0a;
+  --border: #e3e6e2;
+  --input: #d8dcd8;
+  --ring: #6b746f;
+  --sidebar: #f5f6f4;
+  --paper: #ffffff;
+  --paper-line: #dfe3de;
+  --highlighter: #f2c230;
+  --highlighter-ink: #1c2420;
+  --terminal: #0f1211;
+  --terminal-line: #232826;
+  --terminal-foreground: #e4e7e3;
+  --terminal-muted: #9aa39e;
+  --terminal-hover: #1b1f1d;
+  --radius: 0.375rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0c0e0d;
+    --foreground: #edefec;
+    --card: #121513;
+    --card-foreground: #edefec;
+    --popover: #151917;
+    --popover-foreground: #edefec;
+    --primary: #edefec;
+    --primary-foreground: #0c0e0d;
+    --secondary: #1a1e1c;
+    --secondary-foreground: #edefec;
+    --muted: #1a1e1c;
+    --muted-foreground: #9aa39e;
+    --accent: #1b1f1d;
+    --accent-foreground: #edefec;
+    --destructive: #f97066;
+    --success: #4cc08a;
+    --warning: #e6a23c;
+    --border: #232826;
+    --input: #2d3330;
+    --ring: #7d8681;
+    --sidebar: #0f1211;
+    --paper: #f3f2ec;
+    --paper-line: #d9d8cf;
+  }
+}
+
+@theme inline {
+  --font-sans: "Roboto Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Roboto Mono Variable", ui-monospace, "Cascadia Mono", Menlo, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-paper: var(--paper);
+  --color-paper-line: var(--paper-line);
+  --color-highlighter: var(--highlighter);
+  --color-highlighter-ink: var(--highlighter-ink);
+  --color-terminal: var(--terminal);
+  --color-terminal-line: var(--terminal-line);
+  --color-terminal-foreground: var(--terminal-foreground);
+  --color-terminal-muted: var(--terminal-muted);
+  --color-terminal-hover: var(--terminal-hover);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 6px);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* The highlighter sweeping across the line being read: a live state only, and still for reduced motion. */
+@keyframes read-line {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.reading-line {
+  animation: read-line 1.4s var(--ease-out) infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reading-line {
+    animation: none;
+    transform: none;
+  }
+}

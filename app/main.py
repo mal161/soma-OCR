@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.auth import require_client
 from app.config import Settings
 from app.errors import ApiError, install_error_handlers
+from app.console import console_page
 from app.home import home_page
 from app.schemas import AUTH_RESPONSES, OCR_RESPONSES, HealthOut, LanguagesOut, OcrResponse
 from app.inputs import detect_kind, parse_languages, pdf_header_offset, read_capped, unknown_languages
@@ -144,9 +145,23 @@ def create_app(settings: Settings) -> FastAPI:
     # Added last, so it wraps everything above (the CORS preflight answers included).
     app.add_middleware(RequestIdAndLog)
 
+    def instance_config() -> dict:
+        return {
+            "version": VERSION,
+            "engine": engine_name(),
+            "languages": installed_languages(),
+            "defaultLanguages": settings.default_languages,
+            "maxFileMb": settings.max_file_bytes // (1024 * 1024),
+            "maxPages": settings.max_pages,
+        }
+
     @app.get("/", include_in_schema=False, response_class=HTMLResponse)
+    @app.get("/playground", include_in_schema=False, response_class=HTMLResponse)
     def home() -> str:
-        return home_page(VERSION, engine_name(), installed_languages(), settings.default_languages)
+        # The console (web/) when it was built; otherwise the plain page, so the service never lacks a home page.
+        return console_page(instance_config()) or home_page(
+            VERSION, engine_name(), installed_languages(), settings.default_languages
+        )
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> FileResponse:

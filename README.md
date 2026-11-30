@@ -135,7 +135,20 @@ docker build --target test -t soma-ocr:test . && docker run --rm soma-ocr:test
 
 On Linux with `tesseract-ocr tesseract-ocr-eng tesseract-ocr-swa fonts-dejavu-core` installed: `pip install -e ".[dev]" && pytest`.
 
-Test documents are generated during the test run; no binary fixtures live in the repository. The design is in [docs/design.md](docs/design.md).
+Test documents are generated during the test run; no binary fixtures live in the repository.
+
+### Console (`web/`)
+
+The page at `/` and `/playground` is a small React app (Vite, Tailwind v4, shadcn/ui) in [`web/`](web). The Docker image builds it in a pinned Node stage and copies it into `app/static/console`, so the runtime image needs no Node. The server injects this instance's settings (version, languages, limits) into the page; the API is unchanged. Without a build, `/` shows a plain home page instead.
+
+```sh
+cd web
+npm ci
+npm test          # unit tests (vitest)
+npm run build     # writes ../app/static/console
+```
+
+The Playground sends a document to `/v1/ocr` with the key you type; the key stays in the page's memory and is never stored. The design is in [docs/design.md](docs/design.md).
 
 ## Brand
 
