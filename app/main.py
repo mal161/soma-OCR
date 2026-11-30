@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -13,7 +14,7 @@ import pytesseract
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
@@ -26,7 +27,7 @@ from app.console import console_page
 from app.home import home_page
 from app.schemas import AUTH_RESPONSES, OCR_RESPONSES, HealthOut, LanguagesOut, OcrResponse
 from app.inputs import detect_kind, parse_languages, pdf_header_offset, read_capped, unknown_languages
-from app.ocr import read_document
+from app.ocr import engine_name, iter_pages, read_document
 
 VERSION = "0.1.0"
 STATIC = Path(__file__).resolve().parent / "static"
@@ -36,10 +37,6 @@ log = logging.getLogger("soma_ocr")
 
 def installed_languages() -> list[str]:
     return sorted(l for l in pytesseract.get_languages(config="") if l != "osd")
-
-
-def engine_name() -> str:
-    return f"tesseract {pytesseract.get_tesseract_version()}"
 
 
 class RequestIdAndLog:
@@ -216,6 +213,81 @@ def create_app(settings: Settings) -> FastAPI:
             app.state.slots.release()
         request.state.pages = len(result.pages)
         return result.to_json()
+
+    @app.post(
+        "/v1/ocr/stream",
+        tags=["v1"],
+        responses={
+            200: {
+                "description": "One JSON object per line (NDJSON): `{\"type\": \"page\", \"number\", \"text\", \"confidence\"}` "
+                "for each page as soon as it is read, then `{\"type\": \"done\", \"engine\", \"languages\", \"page_count\", "
+                "\"confidence\", \"duration_ms\"}`. A failure part-way ends the stream with `{\"type\": \"error\", \"error\", "
+                "\"message\"}`.",
+                "content": {"application/x-ndjson": {}},
+            },
+            **OCR_RESPONSES,
+        },
+    )
+    async def ocr_stream(
+        request: Request,
+        _: str = Depends(require_client),
+        file: UploadFile | None = File(None, description="A PDF, JPEG or PNG."),
+        languages: str | None = Form(None, description="Tesseract codes joined by '+', e.g. eng+swa."),
+    ) -> StreamingResponse:
+        """Read a document like /v1/ocr, but get each page the moment it is read instead of waiting for the whole file.
+
+        Problems with the file (type, size, page count, password, language) are ordinary JSON errors, sent before any page."""
+        if file is None:
+            raise ApiError(400, "bad_request", "Send the document in a multipart field named 'file'.")
+        data = await read_capped(file, settings.max_file_bytes)
+        request.state.bytes = len(data)
+        kind = detect_kind(data)
+        if kind is None:
+            raise ApiError(415, "unsupported_type", "Only PDF, JPEG and PNG files can be read.")
+        langs = parse_languages(languages, set(installed_languages()), settings.default_languages)
+        if not app.state.slots.acquire(blocking=False):
+            raise ApiError(429, "busy", "All OCR workers are busy. Retry in a few seconds.")
+        started = time.perf_counter()
+        offset = pdf_header_offset(data) if kind == "pdf" else 0
+        pages = iter_pages(data, kind, langs, settings.max_pages, offset or 0)
+        try:
+            # The file is opened and its first page read before answering, so problems with it are JSON errors.
+            first = await run_in_threadpool(next, pages, None)
+        except BaseException:
+            pages.close()
+            app.state.slots.release()
+            raise
+
+        async def lines():
+            count, weighted, words = 0, 0.0, 0
+            current = first
+            try:
+                while current is not None:
+                    page, n = current
+                    count, weighted, words = count + 1, weighted + page.confidence * n, words + n
+                    yield json.dumps({"type": "page", "number": page.number, "text": page.text, "confidence": page.confidence}) + "\n"
+                    current = await run_in_threadpool(next, pages, None)
+                yield json.dumps(
+                    {
+                        "type": "done",
+                        "engine": engine_name(),
+                        "languages": langs,
+                        "page_count": count,
+                        "confidence": round(weighted / words, 1) if words else 0.0,
+                        "duration_ms": int((time.perf_counter() - started) * 1000),
+                    }
+                ) + "\n"
+            except ApiError as e:
+                yield json.dumps({"type": "error", "error": e.code, "message": e.message}) + "\n"
+            except Exception as e:
+                log.error("stream failed %s id=%s", type(e).__name__, request.state.request_id)
+                yield json.dumps({"type": "error", "error": "engine_error", "message": "The OCR engine failed on this request."}) + "\n"
+            finally:
+                pages.close()
+                app.state.slots.release()
+                request.state.pages = count
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     return app
 

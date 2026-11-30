@@ -50,6 +50,7 @@ Open <http://localhost:8080> for a short introduction to the instance, or <http:
 | Method and path | Key | What it does |
 |---|---|---|
 | `POST /v1/ocr` | yes | Reads a document. `multipart/form-data`: `file` (PDF, JPEG or PNG) and optional `languages` (installed Tesseract codes joined by `+`, e.g. `eng+swa` or `chi_sim_vert`; default `DEFAULT_LANGUAGES`). |
+| `POST /v1/ocr/stream` | yes | The same request, but each page is sent the moment it is read: one JSON object per line (NDJSON), `{"type": "page", "number", "text", "confidence"}` for each page, then `{"type": "done", "engine", "languages", "page_count", "confidence", "duration_ms"}`. Problems with the file are ordinary JSON errors sent before any page; a failure part-way ends the stream with `{"type": "error", "error", "message"}`. Use `curl -N` to see pages as they arrive. |
 | `GET /v1/languages` | yes | `{ "languages": ["eng", "swa"] }` |
 | `GET /health` | no | `{ "ok": true, "engine": "tesseract 5.5.0", "languages": [...] }` |
 | `GET /openapi.json`, `GET /docs` | no | Machine-readable and interactive API docs (Swagger UI is served by the instance itself, so the docs work offline). |
