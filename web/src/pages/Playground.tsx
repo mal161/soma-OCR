@@ -9,7 +9,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CodeBlock } from "@/components/CodeBlock";
 import { PaperSheet } from "@/components/PaperSheet";
 import { config } from "@/lib/config";
-import { checkFile, curlCommand, describeError, formatBytes, streamDocument, type OcrResult, type PageOut } from "@/lib/ocr";
+import { checkFile, curlCommand, describeError, formatBytes, type OcrResult, type PageOut } from "@/lib/ocr";
+import { readInParts, type PartInfo } from "@/lib/parts";
 import { cn } from "@/lib/utils";
 
 type Run =
@@ -77,6 +78,8 @@ export function Playground() {
   // Pages arrive one by one while reading; the sheet follows the newest until someone picks a page.
   const [livePages, setLivePages] = useState<PageOut[]>([]);
   const [follow, setFollow] = useState(true);
+  // A long PDF is read in parts; this is the part being read, or null for a document sent whole.
+  const [part, setPart] = useState<PartInfo | null>(null);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -107,13 +110,18 @@ export function Playground() {
     setLivePages([]);
     setFollow(true);
     setPage(1);
-    const outcome = await streamDocument({
+    setPart(null);
+    const outcome = await readInParts({
       file,
       fileName: file.name,
       key: key.trim(),
       languages: langs.join("+"),
+      // Keep each part a little under the upload limit: the form around the file adds a few bytes.
+      maxPages: config.maxPages,
+      maxBytes: config.maxFileMb * 1024 * 1024 - 64 * 1024,
       signal: controller.signal,
       onPage: (p) => setLivePages((prev) => [...prev, p]),
+      onPart: setPart,
     });
     abortRef.current = null;
     if (outcome.ok) {
@@ -192,7 +200,7 @@ export function Playground() {
                 <Upload className="size-5 text-muted-foreground" strokeWidth={1.5} />
                 <span className="text-sm font-medium">Choose a file or drop it here</span>
                 <span id="file-hint" className="text-xs text-muted-foreground">
-                  PDF, JPEG or PNG, up to {config.maxFileMb} MB and {config.maxPages} pages
+                  PDF, JPEG or PNG. Longer PDFs are read {config.maxPages} pages at a time
                 </span>
               </button>
             )}
@@ -296,6 +304,7 @@ export function Playground() {
                   reading ? (
                     <span className="tabular-nums">
                       Reading {file?.name ?? "the document"}
+                      {part ? ` · pages ${part.first}–${part.last}` : ""}
                       {elapsed > 0 ? ` · ${elapsed}s` : ""}
                     </span>
                   ) : (
@@ -317,7 +326,7 @@ export function Playground() {
                 <p className="font-mono text-xs text-muted-foreground tabular-nums">
                   {result
                     ? `${result.page_count} page${result.page_count === 1 ? "" : "s"} · ${(result.duration_ms / 1000).toFixed(1)}s`
-                    : `${shown.length} page${shown.length === 1 ? "" : "s"} read${reading ? ` · ${elapsed}s` : ""}`}
+                    : `${shown.length} page${shown.length === 1 ? "" : "s"} read${reading && part ? ` · part ${part.index} of ${part.total}` : ""}${reading ? ` · ${elapsed}s` : ""}`}
                   {run.state === "done" && run.requestId ? ` · ${run.requestId.slice(0, 12)}` : ""}
                 </p>
               </div>

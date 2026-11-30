@@ -162,7 +162,7 @@ npm test          # unit tests (vitest)
 npm run build     # writes ../app/static/console
 ```
 
-The Playground sends a document to `/v1/ocr` with the key you type; the key stays in the page's memory and is never stored. The design is in [docs/design.md](docs/design.md).
+The Playground reads a document page by page through `/v1/ocr/stream` with the key you type, cutting PDFs over this instance's page or size limit into parts that fit and reading them one after another; the key stays in the page's memory and is never stored. The design is in [docs/design.md](docs/design.md).
 
 ## Brand
 
