@@ -23,14 +23,19 @@ _LANG = re.compile(r"[A-Za-z][A-Za-z0-9_]{1,31}(/[A-Za-z][A-Za-z0-9_]{0,31})?")
 MAX_LANGUAGES = 16
 
 
+def pdf_header_offset(data: bytes) -> int | None:
+    """Where the `%PDF-` header starts, if it starts within the first PDF_HEADER_WINDOW bytes."""
+    at = data.find(_PDF_HEADER, 0, PDF_HEADER_WINDOW - 1 + len(_PDF_HEADER))
+    return None if at == -1 else at
+
+
 def detect_kind(data: bytes) -> Kind | None:
     """The file's real type from its first bytes; the declared content type is ignored."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"
     if data.startswith(b"\xff\xd8\xff"):
         return "jpeg"
-    # The header's first byte must be within the window.
-    if data.find(_PDF_HEADER, 0, PDF_HEADER_WINDOW - 1 + len(_PDF_HEADER)) != -1:
+    if pdf_header_offset(data) is not None:
         return "pdf"
     return None
 

@@ -1,7 +1,7 @@
 import pytest
 
 from app.errors import ApiError
-from app.inputs import detect_kind, parse_languages
+from app.inputs import detect_kind, parse_languages, pdf_header_offset
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
@@ -88,3 +88,10 @@ def test_ocr_refuses_an_unsupported_language(client, auth):
 def test_ocr_needs_a_key_before_anything_else(client):
     r = client.post("/v1/ocr", files={"file": ("x.png", b"text", "image/png")})
     assert r.status_code == 401
+
+
+def test_pdf_header_offset_says_where_the_header_starts():
+    assert pdf_header_offset(b"%PDF-1.7\n") == 0
+    assert pdf_header_offset(b"junk\r\n%PDF-1.7\n") == 6
+    assert pdf_header_offset(b"\0" * 1024 + b"%PDF-1.7") is None
+    assert pdf_header_offset(b"hello") is None

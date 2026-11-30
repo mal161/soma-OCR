@@ -24,7 +24,7 @@ from app.config import Settings
 from app.errors import ApiError, install_error_handlers
 from app.home import home_page
 from app.schemas import AUTH_RESPONSES, OCR_RESPONSES, HealthOut, LanguagesOut, OcrResponse
-from app.inputs import detect_kind, parse_languages, read_capped, unknown_languages
+from app.inputs import detect_kind, parse_languages, pdf_header_offset, read_capped, unknown_languages
 from app.ocr import read_document
 
 VERSION = "0.1.0"
@@ -195,7 +195,8 @@ def create_app(settings: Settings) -> FastAPI:
         if not app.state.slots.acquire(blocking=False):
             raise ApiError(429, "busy", "All OCR workers are busy. Retry in a few seconds.")
         try:
-            result = await run_in_threadpool(read_document, data, kind, langs, settings.max_pages)
+            offset = pdf_header_offset(data) if kind == "pdf" else 0
+            result = await run_in_threadpool(read_document, data, kind, langs, settings.max_pages, offset or 0)
         finally:
             app.state.slots.release()
         request.state.pages = len(result.pages)

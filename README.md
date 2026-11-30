@@ -68,7 +68,7 @@ Errors are JSON, `{ "error": "<code>", "message": "<explanation>" }`:
 | 413 | `file_too_large` | The file is larger than `MAX_FILE_MB` (refused before the upload is read). |
 | 413 | `too_many_pages` | The PDF has more pages than `MAX_PAGES` (refused, not truncated). |
 | 413 | `image_too_large` | The image is above 50 megapixels. |
-| 415 | `unsupported_type` | Not a PDF, JPEG or PNG, judged by the file's content, not its name or declared type. As in PDF readers, a PDF's `%PDF-` header may start anywhere in the first 1024 bytes. |
+| 415 | `unsupported_type` | Not a PDF, JPEG or PNG, judged by the file's content, not its name or declared type. As in PDF readers, a PDF's `%PDF-` header may start anywhere in the first 1024 bytes; a file whose header is not at the start and that does not open as a PDF is answered here too. |
 | 422 | `unreadable` | The file is corrupt or cannot be opened. |
 | 422 | `encrypted_pdf` | The PDF is protected with a password; send a copy saved without one. |
 | 429 | `busy` | All workers are busy; retry after a few seconds. |

@@ -128,13 +128,23 @@ def _check_embedded_images(page: pdfium.PdfPage) -> None:
             raise _too_large()
 
 
-def render_pages(data: bytes, max_pages: int) -> Iterator[Image.Image]:
-    """Yields each PDF page as a greyscale image, one at a time, at 300 dpi or less to fit the page budget."""
+def _unsupported() -> ApiError:
+    return ApiError(415, "unsupported_type", "Only PDF, JPEG and PNG files can be read.")
+
+
+def render_pages(data: bytes, max_pages: int, header_offset: int = 0) -> Iterator[Image.Image]:
+    """Yields each PDF page as a greyscale image, one at a time, at 300 dpi or less to fit the page budget.
+
+    `header_offset`: where `%PDF-` starts. pdfium finds a header preceded by stray bytes (within the first 1024)
+    itself, as PDF readers do. If such a file does not open, it was most likely never a PDF (another file that
+    merely contains the marker), so it is answered as unsupported rather than corrupt.
+    """
     try:
-        # pdfium finds a header preceded by stray bytes (within the first 1024) itself, as PDF readers do.
         pdf = pdfium.PdfDocument(data)
     except pdfium.PdfiumError as e:
-        raise (_encrypted() if _is_password_error(e) else _unreadable()) from e
+        if _is_password_error(e):
+            raise _encrypted() from e
+        raise (_unreadable() if header_offset == 0 else _unsupported()) from e
     try:
         if len(pdf) > max_pages:
             raise ApiError(413, "too_many_pages", f"Documents may have at most {max_pages} pages.")
@@ -180,9 +190,9 @@ def _read_page(img: Image.Image, number: int, languages: str) -> tuple[PageResul
     return PageResult(number=number, text=text, confidence=confidence), len(confidences)
 
 
-def read_document(data: bytes, kind: str, languages: str, max_pages: int) -> OcrResult:
+def read_document(data: bytes, kind: str, languages: str, max_pages: int, pdf_header_offset: int = 0) -> OcrResult:
     started = time.perf_counter()
-    images = render_pages(data, max_pages) if kind == "pdf" else _single_image(data)
+    images = render_pages(data, max_pages, pdf_header_offset) if kind == "pdf" else _single_image(data)
     pages: list[PageResult] = []
     weighted = 0.0
     words = 0
