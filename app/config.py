@@ -31,7 +31,7 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
 def _languages(env: Mapping[str, str]) -> str:
     value = (env.get("DEFAULT_LANGUAGES") or "eng").strip()
     if language_codes(value) is None:
-        raise ValueError("DEFAULT_LANGUAGES must be Tesseract language codes joined by '+', e.g. eng+swa")
+        raise ValueError(f"DEFAULT_LANGUAGES={value!r} must be Tesseract language codes joined by '+', e.g. eng+swa")
     return value
 
 

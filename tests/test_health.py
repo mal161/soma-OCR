@@ -39,8 +39,9 @@ def test_settings_reject_a_malformed_key_pair():
 
 
 def test_settings_reject_a_malformed_default_language_list():
-    with pytest.raises(ValueError, match="DEFAULT_LANGUAGES"):
+    with pytest.raises(ValueError, match="DEFAULT_LANGUAGES") as e:
         Settings.from_env({"DEFAULT_LANGUAGES": "eng;rm -rf"})
+    assert "'eng;rm -rf'" in str(e.value)  # names the rejected value
 
 
 def test_startup_fails_when_the_default_language_is_not_installed():
