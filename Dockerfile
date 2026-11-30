@@ -2,6 +2,15 @@
 # Build:  docker build -t soma-ocr .
 # Tests:  docker build --target test -t soma-ocr:test . && docker run --rm soma-ocr:test
 
+# The console (web/): built here and copied into the service, so the runtime image needs no Node.
+# Pinned like the Python base (`docker buildx imagetools inspect node:22.23.5-trixie-slim`).
+FROM node:22.23.5-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0cac849f401e63e62fb9e6 AS console
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm test && npm run build -- --outDir /console --emptyOutDir
+
 # Base pinned to an exact Python and Debian release and to the content digest of its multi-platform index
 # (`docker buildx imagetools inspect python:3.12.16-slim-trixie`), so every build starts from the same bytes.
 # To update: pick the new tag, read its index digest the same way, change both, and run the tests.
@@ -16,6 +25,7 @@ RUN apt-get update \
 WORKDIR /srv
 COPY pyproject.toml README.md ./
 COPY app ./app
+COPY --from=console /console ./app/static/console
 RUN pip install --no-cache-dir .
 
 FROM base AS test

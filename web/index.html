@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>soma-OCR</title>
+    <meta name="description" content="An open-source OCR API: send a scanned PDF or photo, get its text back." />
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- The server fills this with the instance settings (app/console.py). -->
+    <script id="soma-config" type="application/json">__SOMA_CONFIG__</script>
+    <noscript>This page needs JavaScript. The API itself works without it: see <a href="/docs">/docs</a>.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

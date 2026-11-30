@@ -10,3 +10,7 @@ build/
 
 .vercel
 .env*
+
+# Console build output (built by the Dockerfile and CI from web/)
+app/static/console/
+web/node_modules/

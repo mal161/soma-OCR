@@ -1,4 +1,8 @@
-def test_home_page_introduces_the_service(client):
+def test_home_page_introduces_the_service(client, monkeypatch, tmp_path):
+    # The plain page is what "/" serves when the console (web/) has not been built.
+    import app.console as console
+
+    monkeypatch.setattr(console, "CONSOLE_DIR", tmp_path / "missing")
     r = client.get("/")
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")

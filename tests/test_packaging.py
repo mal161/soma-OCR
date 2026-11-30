@@ -11,4 +11,13 @@ def test_the_docker_base_image_is_pinned_to_an_exact_version_and_digest():
     bases = [f for f in froms if "/" in f or ":" in f]  # external images, not build stages
     assert bases, froms
     for image in bases:
-        assert re.fullmatch(r"python:\d+\.\d+\.\d+-slim-[a-z]+@sha256:[0-9a-f]{64}", image), image
+        assert re.fullmatch(
+            r"(python:\d+\.\d+\.\d+-slim-[a-z]+|node:\d+\.\d+\.\d+-[a-z]+-slim)@sha256:[0-9a-f]{64}", image
+        ), image
+
+
+def test_the_console_is_built_from_a_pinned_node_image_and_copied_into_the_service():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert re.search(r"^FROM node:\d+\.\d+\.\d+-[a-z]+-slim@sha256:[0-9a-f]{64} AS console$", dockerfile, flags=re.M)
+    assert "npm ci" in dockerfile
+    assert re.search(r"^COPY --from=console \S+ \./app/static/console$", dockerfile, flags=re.M)
